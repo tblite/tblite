@@ -27,11 +27,23 @@ module tblite_coulomb_ewald
    private
 
    public :: get_alpha, get_dir_cutoff, get_rec_cutoff, ewald_cache
-   public :: get_amat_rec_3d, get_damat_rec_3d
+   public :: max_ewald_power, get_ewald_sums, get_ewald_sum_derivs
 
    real(wp), parameter :: twopi = 2 * pi
    real(wp), parameter :: sqrtpi = sqrt(pi)
    real(wp), parameter :: eps = sqrt(epsilon(0.0_wp))
+
+   !> Highest inverse power of the distance with a generalized Ewald sum
+   integer, parameter :: max_ewald_power = 10
+   !> Gamma function at half-integer arguments, Γ(n/2) for n = 1, ..., max_ewald_power
+   real(wp), parameter :: gamma_half(max_ewald_power) = [sqrtpi, 1.0_wp, 0.5_wp*sqrtpi, &
+      & 1.0_wp, 0.75_wp*sqrtpi, 2.0_wp, 1.875_wp*sqrtpi, 6.0_wp, 6.5625_wp*sqrtpi, 24.0_wp]
+
+   !> Euler-Mascheroni constant
+   real(wp), parameter :: euler_gamma = 0.57721566490153286061_wp
+   !> Constant of the k = 0 term of the generalized Ewald sum for 1/r^3
+   real(wp), parameter :: s3_constant = 0.5_wp*(log(pi) - 2.0_wp + euler_gamma &
+      & + 2.0_wp*log(2.0_wp))
 
    !> Cell-dependent lattice sums data, shared by energies and derivatives.
    !> These do not depend on coordinates or on the work partition.
@@ -42,13 +54,15 @@ module tblite_coulomb_ewald
       real(wp), private :: alpha
       !> Convergence tolerance used to select reciprocal vectors
       real(wp), private :: tolerance
-      !> Whether the Klopman-Ohno 1/r^3 coefficients are included
-      logical, private :: ko = .false.
+      !> Highest inverse power of the distance with reciprocal coefficients
+      integer, private :: max_power = 1
+      !> Real-space cutoff of the short-range translations, zero if not requested
+      real(wp), private :: short_cutoff = 0.0_wp
       !> Unit cell volume
       real(wp) :: vol
       !> Real-space lattice translations within the direct-space Ewald cutoff
       real(wp), allocatable :: dtrans(:, :)
-      !> Lattice translations of the Klopman-Ohno short-range sums, allocated only for that kernel
+      !> Lattice translations within the short-range cutoff, allocated only if requested
       real(wp), allocatable :: strans(:, :)
       !> Nonzero reciprocal vectors, with shape (3, nvec)
       real(wp), allocatable :: vec(:, :)
@@ -56,18 +70,16 @@ module tblite_coulomb_ewald
       real(wp), allocatable :: weight(:)
       !> Strain derivatives of weight at fixed alpha, with shape (3, 3, nvec)
       real(wp), allocatable :: strain(:, :, :)
-      !> Reciprocal 1/r^3 coefficients, allocated only for the Klopman-Ohno kernel
-      real(wp), allocatable :: weight3(:)
-      !> Strain derivatives of weight3 at fixed alpha, with shape (3, 3, nvec)
-      real(wp), allocatable :: strain3(:, :, :)
+      !> Reciprocal 1/r^n coefficients with shape (nvec, 2:max_power), allocated for max_power > 1
+      real(wp), allocatable :: weight_power(:, :)
+      !> Strain derivatives of weight_power at fixed alpha, with shape (3, 3, nvec, 2:max_power)
+      real(wp), allocatable :: strain_power(:, :, :, :)
    contains
       !> Reuse or rebuild coefficients for the supplied cell and kernel
       procedure :: update => update_ewald_cache
    end type ewald_cache
 
-   real(wp), parameter :: euler_gamma = 0.57721566490153286061_wp
-   !> Real-space cutoff of the Klopman-Ohno short-range sums
-   real(wp), parameter :: ko_cutoff = 40.0_wp
+
 
    !> Evaluator for interaction term
    type, abstract :: term_type
@@ -120,8 +132,9 @@ module tblite_coulomb_ewald
 contains
 
 
-!> Rebuild only when the cell, splitting parameter, tolerance or kernel changes.
-subroutine update_ewald_cache(self, lattice, alpha, tolerance, ko)
+!> Rebuild only when the cell, splitting parameter, tolerance, highest power or
+!> short-range cutoff changes.
+subroutine update_ewald_cache(self, lattice, alpha, tolerance, max_power, short_cutoff)
    !> Cached reciprocal-space coefficients
    class(ewald_cache), intent(inout) :: self
    !> Real-space lattice vectors
@@ -130,35 +143,43 @@ subroutine update_ewald_cache(self, lattice, alpha, tolerance, ko)
    real(wp), intent(in) :: alpha
    !> Convergence tolerance for selecting reciprocal vectors
    real(wp), intent(in) :: tolerance
-   !> Include the Klopman-Ohno 1/r^3 coefficients; absent selects only 1/r
-   logical, intent(in), optional :: ko
+   !> Highest inverse power of the distance; absent selects only 1/r
+   integer, intent(in), optional :: max_power
+   !> Real-space cutoff of the short-range translations; absent builds none
+   real(wp), intent(in), optional :: short_cutoff
 
-   logical :: with_ko
-   integer :: itr, b, nvec
-   real(wp) :: rec_lat(3, 3), g2, x, fac, weight, scale
+   integer :: itr, b, n, nvec, npow
+   real(wp) :: scut, rec_lat(3, 3), g2, g1, x, fac, weight, scale, ex, s
+   real(wp) :: upper(max_ewald_power), gg(3, 3)
    real(wp), allocatable :: trans(:, :)
 
-   with_ko = .false.
-   if (present(ko)) with_ko = ko
+   npow = 1
+   if (present(max_power)) npow = max_power
+   scut = 0.0_wp
+   if (present(short_cutoff)) scut = short_cutoff
    if (allocated(self%vec)) then
       if (all(self%lattice == lattice) .and. self%alpha == alpha &
-         & .and. self%tolerance == tolerance .and. (self%ko .eqv. with_ko)) return
+         & .and. self%tolerance == tolerance .and. self%max_power == npow &
+         & .and. self%short_cutoff == scut) return
       deallocate(self%vec, self%weight, self%strain, self%dtrans)
-      if (allocated(self%weight3)) deallocate(self%weight3, self%strain3, self%strans)
+      if (allocated(self%weight_power)) deallocate(self%weight_power, self%strain_power)
+      if (allocated(self%strans)) deallocate(self%strans)
    end if
    self%lattice = lattice
    self%alpha = alpha
    self%tolerance = tolerance
-   self%ko = with_ko
+   self%max_power = npow
+   self%short_cutoff = scut
    self%vol = abs(matdet_3x3(lattice))
    call get_lattice_points([.true.], lattice, get_dir_cutoff(alpha, tolerance), self%dtrans)
-   if (with_ko) call get_lattice_points([.true.], lattice, ko_cutoff, self%strans)
+   if (scut > 0.0_wp) call get_lattice_points([.true.], lattice, scut, self%strans)
    rec_lat = twopi*transpose(matinv_3x3(lattice))
    call get_lattice_points([.true.], rec_lat, get_rec_cutoff(alpha, self%vol, tolerance), trans)
    nvec = size(trans, 2) - 1
    allocate(self%vec(3, nvec), self%weight(nvec), self%strain(3, 3, nvec), source=0.0_wp)
    self%vec(:, :) = trans(:, 2:)
-   if (with_ko) allocate(self%weight3(nvec), self%strain3(3, 3, nvec), source=0.0_wp)
+   if (npow > 1) allocate(self%weight_power(nvec, 2:npow), &
+      & self%strain_power(3, 3, nvec, 2:npow), source=0.0_wp)
    fac = 4*pi/self%vol
    do itr = 1, nvec
       g2 = dot_product(self%vec(:, itr), self%vec(:, itr))
@@ -174,56 +195,177 @@ subroutine update_ewald_cache(self, lattice, alpha, tolerance, ko)
             self%strain(b, b, itr) = self%strain(b, b, itr) - weight
          end do
       end if
-      if (.not.with_ko) cycle
-      weight = fac*exp(-x)/g2
-      self%weight3(itr) = 0.5_wp*fac*expint_e1(x)
-      self%strain3(:, :, itr) = weight*outerprod(self%vec(:, itr), self%vec(:, itr))
-      do b = 1, 3
-         self%strain3(b, b, itr) = self%strain3(b, b, itr) - self%weight3(itr)
+      if (npow < 2) cycle
+      ! Upper incomplete gamma functions Γ((3-n)/2, x) by downward recurrence
+      ex = exp(-x)
+      upper(2) = sqrtpi*erfc(sqrt(x))
+      upper(3) = expint_e1(x)
+      do n = 4, npow
+         s = 0.5_wp*real(3 - n, wp)
+         upper(n) = (upper(n-2) - x**s*ex)/s
+      end do
+      g1 = sqrt(g2)
+      gg = outerprod(self%vec(:, itr), self%vec(:, itr))/g2
+      do n = 2, npow
+         weight = pi*sqrtpi/(self%vol*gamma_half(n))*(0.5_wp*g1)**(n-3)*upper(n)
+         self%weight_power(itr, n) = weight
+         self%strain_power(:, :, itr, n) = (2*pi*sqrtpi*alpha**(n-3)*ex/(self%vol*gamma_half(n)) &
+            & - real(n-3, wp)*weight)*gg
+         do b = 1, 3
+            self%strain_power(b, b, itr, n) = self%strain_power(b, b, itr, n) - weight
+         end do
       end do
    end do
 end subroutine update_ewald_cache
 
+!> Real-space terms Q(n/2, alpha^2 r^2)/r^n of the generalized Ewald sums and
+!> the scaled Gaussians alpha^n exp(-alpha^2 r^2)/Γ(n/2) entering their derivatives
+pure subroutine get_real_terms(r1, alpha, npow, fn, en)
+   !> Distance
+   real(wp), intent(in) :: r1
+   !> Ewald splitting parameter
+   real(wp), intent(in) :: alpha
+   !> Highest inverse power of the distance
+   integer, intent(in) :: npow
+   !> Real-space terms for n = 1, ..., npow
+   real(wp), intent(out) :: fn(:)
+   !> Scaled Gaussians for n = 1, ..., npow
+   real(wp), intent(out) :: en(:)
 
-!> Reciprocal-space 1/r sum for one atom pair
-pure subroutine get_amat_rec_3d(rij, ewald, amat)
+   integer :: n
+   real(wp) :: ar, ex, qn(max_ewald_power)
+
+   ar = alpha*r1
+   ex = exp(-ar*ar)
+   do n = 1, npow
+      select case(n)
+      case(1)
+         qn(n) = erfc(ar)
+      case(2)
+         qn(n) = ex
+      case default
+         qn(n) = qn(n-2) + ar**(n-2)*ex/gamma_half(n)
+      end select
+      fn(n) = qn(n)/r1**n
+      en(n) = alpha**n*ex/gamma_half(n)
+   end do
+end subroutine get_real_terms
+
+!> Generalized Ewald sums S_n, n = 1..npow, of one pair including k=0 and self terms
+subroutine get_ewald_sums(rij, alpha, ewald, onsite, npow, sums)
    !> Displacement between the atom pair
    real(wp), intent(in) :: rij(3)
-   !> Cached reciprocal-space coefficients
+   !> Ewald splitting parameter
+   real(wp), intent(in) :: alpha
+   !> Cached lattice sums data, built for at least npow powers
    type(ewald_cache), intent(in) :: ewald
-   !> Reciprocal-space contribution
-   real(wp), intent(out) :: amat
-   integer :: itr
+   !> Whether both indices belong to the same atom
+   logical, intent(in) :: onsite
+   !> Highest inverse power of the distance
+   integer, intent(in) :: npow
+   !> Generalized Ewald sums for n = 1, ..., npow
+   real(wp), intent(out) :: sums(:)
 
-   amat = 0.0_wp
-   do itr = 1, size(ewald%weight)
-      amat = amat + cos(dot_product(rij, ewald%vec(:, itr)))*ewald%weight(itr)
+   integer :: itr, n
+   real(wp) :: vec(3), r1, cosk, fn(max_ewald_power), en(max_ewald_power)
+
+   sums(:npow) = 0.0_wp
+   do itr = 1, size(ewald%dtrans, 2)
+      vec = rij + ewald%dtrans(:, itr)
+      r1 = norm2(vec)
+      if (r1 < eps) cycle
+      call get_real_terms(r1, alpha, npow, fn, en)
+      sums(:npow) = sums(:npow) + fn(:npow)
    end do
-end subroutine get_amat_rec_3d
 
+   do itr = 1, size(ewald%weight)
+      cosk = cos(dot_product(rij, ewald%vec(:, itr)))
+      sums(1) = sums(1) + ewald%weight(itr)*cosk
+      do n = 2, npow
+         sums(n) = sums(n) + ewald%weight_power(itr, n)*cosk
+      end do
+   end do
 
-!> Cartesian and strain derivatives of the reciprocal-space 1/r sum for one atom pair
-pure subroutine get_damat_rec_3d(rij, ewald, dg, ds)
+   do n = 1, npow
+      sums(n) = sums(n) + get_ewald_k0(n, alpha, ewald%vol)
+      if (onsite) sums(n) = sums(n) - 2*alpha**n/(n*gamma_half(n))
+   end do
+end subroutine get_ewald_sums
+
+!> Cartesian and strain derivatives of S_n at fixed alpha
+subroutine get_ewald_sum_derivs(rij, alpha, ewald, npow, dg, ds)
    !> Displacement between the atom pair
    real(wp), intent(in) :: rij(3)
-   !> Cached reciprocal-space coefficients
+   !> Ewald splitting parameter
+   real(wp), intent(in) :: alpha
+   !> Cached lattice sums data, built for at least npow powers
    type(ewald_cache), intent(in) :: ewald
-   !> Derivative with respect to cartesian displacements
-   real(wp), intent(out) :: dg(3)
-   !> Derivative with respect to strain deformations
-   real(wp), intent(out) :: ds(3, 3)
-   integer :: itr
-   real(wp) :: phase
+   !> Highest inverse power of the distance
+   integer, intent(in) :: npow
+   !> Derivatives with respect to the displacement, with shape (3, npow)
+   real(wp), intent(out) :: dg(:, :)
+   !> Derivatives with respect to strain deformations, with shape (3, 3, npow)
+   real(wp), intent(out) :: ds(:, :, :)
 
-   dg = 0.0_wp
-   ds = 0.0_wp
-   do itr = 1, size(ewald%weight)
-      phase = dot_product(rij, ewald%vec(:, itr))
-      dg = dg - sin(phase)*ewald%weight(itr)*ewald%vec(:, itr)
-      ds = ds + cos(phase)*ewald%strain(:, :, itr)
+   integer :: itr, n, b
+   real(wp) :: vec(3), vv(3, 3), r1, r2, dtmp, phase, cosk, sink, k0
+   real(wp) :: fn(max_ewald_power), en(max_ewald_power)
+
+   dg(:, :npow) = 0.0_wp
+   ds(:, :, :npow) = 0.0_wp
+   do itr = 1, size(ewald%dtrans, 2)
+      vec = rij + ewald%dtrans(:, itr)
+      r1 = norm2(vec)
+      if (r1 < eps) cycle
+      r2 = r1*r1
+      vv = outerprod(vec, vec)
+      call get_real_terms(r1, alpha, npow, fn, en)
+      do n = 1, npow
+         dtmp = -(n*fn(n) + 2*en(n))/r2
+         dg(:, n) = dg(:, n) + dtmp*vec
+         ds(:, :, n) = ds(:, :, n) + dtmp*vv
+      end do
    end do
-end subroutine get_damat_rec_3d
 
+   do itr = 1, size(ewald%weight)
+      vec = ewald%vec(:, itr)
+      phase = dot_product(rij, vec)
+      cosk = cos(phase)
+      sink = sin(phase)
+      dg(:, 1) = dg(:, 1) - ewald%weight(itr)*sink*vec
+      ds(:, :, 1) = ds(:, :, 1) + cosk*ewald%strain(:, :, itr)
+      do n = 2, npow
+         dg(:, n) = dg(:, n) - ewald%weight_power(itr, n)*sink*vec
+         ds(:, :, n) = ds(:, :, n) + cosk*ewald%strain_power(:, :, itr, n)
+      end do
+   end do
+
+   do n = 1, npow
+      k0 = get_ewald_k0(n, alpha, ewald%vol)
+      do b = 1, 3
+         ds(b, b, n) = ds(b, b, n) - k0
+      end do
+   end do
+end subroutine get_ewald_sum_derivs
+
+!> Reciprocal k = 0 term of the generalized Ewald sum for 1/r^n.
+!> For n = 1 this is the neutralizing background -pi/(V alpha^2).
+pure function get_ewald_k0(n, alpha, vol) result(k0)
+   !> Inverse power of the distance
+   integer, intent(in) :: n
+   !> Ewald splitting parameter
+   real(wp), intent(in) :: alpha
+   !> Unit cell volume
+   real(wp), intent(in) :: vol
+   !> Constant contribution to the lattice sum
+   real(wp) :: k0
+
+   if (n == 3) then
+      k0 = 4*pi/vol*(log(alpha/sqrtpi) + s3_constant)
+   else
+      k0 = 2*pi*sqrtpi*alpha**(n-3)/(vol*gamma_half(n)*real(n-3, wp))
+   end if
+end function get_ewald_k0
 
 !> Exponential integral E1(x) for positive x
 pure function expint_e1(x) result(e1)

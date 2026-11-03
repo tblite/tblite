@@ -33,7 +33,6 @@ module tblite_coulomb_multipole
    use tblite_partition, only : pair_list, work_partition, owns_pair, owns_index
    use tblite_scf_potential, only : potential_type
    use tblite_wavefunction_type, only : wavefunction_type
-   use tblite_wignerseitz, only : wignerseitz_cell, get_wignerseitz_weights
    implicit none
    private
 
@@ -468,7 +467,7 @@ subroutine get_multipole_matrix(self, mol, cache)
    if (any(mol%periodic)) then
       call cache%multipole_ewald%update(mol%lattice, cache%alpha_multipole, conv)
       call get_multipole_matrix_3d(mol, cache%mrad, self%kdmp3, self%kdmp5, &
-         & cache%wsc, cache%alpha_multipole, cache%multipole_ewald, cache%pairs, &
+         & cache%alpha_multipole, cache%multipole_ewald, cache%pairs, &
          & cache%local_sd, cache%local_dd, cache%local_sq)
    else
       call get_multipole_matrix_0d(mol, cache%mrad, self%kdmp3, self%kdmp5, &
@@ -535,7 +534,7 @@ end subroutine get_multipole_matrix_0d
 
 !> Evaluate multipole interaction matrix under 3D periodic boundary conditions
 !> Accumulate Ewald and self-interaction terms into the local blocks.
-subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, wsc, alpha, ewald, pairs, amat_sd, amat_dd, amat_sq)
+subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, alpha, ewald, pairs, amat_sd, amat_dd, amat_sq)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Multipole damping radii for all atoms
@@ -544,8 +543,6 @@ subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, wsc, alpha, ewald, pa
    real(wp), intent(in) :: kdmp3
    !> Damping function for inverse cubic contributions
    real(wp), intent(in) :: kdmp5
-   !> Wigner-Seitz cell images
-   type(wignerseitz_cell), intent(in) :: wsc
    !> Convergence parameter for Ewald sum
    real(wp), intent(in) :: alpha
    !> Cached reciprocal-space vectors and Ewald coefficients
@@ -559,36 +556,31 @@ subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, wsc, alpha, ewald, pa
    !> Charge-quadrupole blocks (6, 2, npair), with the same directions as amat_sd
    real(wp), intent(inout) :: amat_sq(:, :, :)
 
-   integer :: iat, jat, img, k, ipair, jpair
-   real(wp) :: vec(3), rij(3), rr
+   integer :: iat, jat, k, ipair, jpair
+   real(wp) :: vec(3), rr
    real(wp) :: d_sd(3), d_dd(3, 3), d_sq(6), r_sd(3), r_dd(3, 3), r_sq(6)
-   real(wp) :: weight(size(wsc%tridx, 1))
    real(wp), allocatable :: dtrans(:, :)
 
    call get_dir_trans(mol%lattice, dtrans)
 
    !$omp parallel do default(none) schedule(runtime) &
-   !$omp shared(mol, wsc, rad, alpha, ewald, dtrans, kdmp3, kdmp5, pairs, amat_sd, amat_dd, amat_sq) &
-   !$omp private(iat, jat, img, vec, rij, rr, weight, d_sd, d_dd, d_sq, r_sd, r_dd, r_sq, ipair, jpair)
+   !$omp shared(mol, rad, alpha, ewald, dtrans, kdmp3, kdmp5, pairs, amat_sd, amat_dd, amat_sq) &
+   !$omp private(iat, jat, vec, rr, d_sd, d_dd, d_sq, r_sd, r_dd, r_sq, ipair, jpair)
    do iat = 1, mol%nat
       do jpair = pairs%offset(iat-1)+1, pairs%offset(iat)
          jat = pairs%neighbour(jpair)
          ipair = pairs%find(jat, iat)
-         rij = mol%xyz(:, iat) - mol%xyz(:, jat)
-         call get_wignerseitz_weights(wsc, jat, iat, rij, weight)
-         do img = 1, wsc%nimg(jat, iat)
-            vec = rij - wsc%trans(:, wsc%tridx(img, jat, iat))
+         vec = mol%xyz(:, iat) - mol%xyz(:, jat)
 
-            rr = 0.5_wp * (rad(jat) + rad(iat))
-            call get_amat_sdq_rec_3d(vec, ewald, r_sd, r_dd, r_sq)
-            call get_amat_sdq_dir_3d(vec, rr, kdmp3, kdmp5, alpha, dtrans, d_sd, d_dd, d_sq)
+         rr = 0.5_wp * (rad(jat) + rad(iat))
+         call get_amat_sdq_rec_3d(vec, ewald, r_sd, r_dd, r_sq)
+         call get_amat_sdq_dir_3d(vec, rr, kdmp3, kdmp5, alpha, dtrans, d_sd, d_dd, d_sq)
 
-            amat_sd(:, 1, ipair) = amat_sd(:, 1, ipair) + weight(img)*(d_sd+r_sd)
-            amat_dd(:, :, ipair) = amat_dd(:, :, ipair) + weight(img)*(r_dd+d_dd)
-            amat_sq(:, 1, ipair) = amat_sq(:, 1, ipair) + weight(img)*(r_sq+d_sq)
-            amat_sd(:, 2, jpair) = amat_sd(:, 2, jpair) + weight(img)*(d_sd+r_sd)
-            amat_sq(:, 2, jpair) = amat_sq(:, 2, jpair) + weight(img)*(r_sq+d_sq)
-         end do
+         amat_sd(:, 1, ipair) = amat_sd(:, 1, ipair) + d_sd + r_sd
+         amat_dd(:, :, ipair) = amat_dd(:, :, ipair) + r_dd + d_dd
+         amat_sq(:, 1, ipair) = amat_sq(:, 1, ipair) + r_sq + d_sq
+         amat_sd(:, 2, jpair) = amat_sd(:, 2, jpair) + d_sd + r_sd
+         amat_sq(:, 2, jpair) = amat_sq(:, 2, jpair) + r_sq + d_sq
       end do
    end do
 
@@ -734,7 +726,7 @@ subroutine get_multipole_gradient(self, mol, cache, qat, dpat, qpat, dEdr, gradi
    if (any(mol%periodic)) then
       call cache%multipole_ewald%update(mol%lattice, cache%alpha_multipole, conv)
       call get_multipole_gradient_3d(mol, cache%mrad, self%kdmp3, self%kdmp5, &
-         & qat, dpat, qpat, cache%wsc, cache%alpha_multipole, cache%multipole_ewald, dEdr, gradient, sigma, &
+         & qat, dpat, qpat, cache%alpha_multipole, cache%multipole_ewald, dEdr, gradient, sigma, &
          & self%partition)
    else
       call get_multipole_gradient_0d(mol, cache%mrad, self%kdmp3, self%kdmp5, &
@@ -852,7 +844,7 @@ subroutine get_multipole_gradient_0d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, &
 end subroutine get_multipole_gradient_0d
 
 !> Evaluate multipole derivatives under 3D periodic boundary conditions
-subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, wsc, alpha, ewald, &
+subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, alpha, ewald, &
       & dEdr, gradient, sigma, partition)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
@@ -868,8 +860,6 @@ subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, ws
    real(wp), contiguous, intent(in) :: dpat(:, :)
    !> Atomic quadrupole moments
    real(wp), contiguous, intent(in) :: qpat(:, :)
-   !> Wigner-Seitz cell images
-   type(wignerseitz_cell), intent(in) :: wsc
    !> Convergence parameter for Ewald sum
    real(wp), intent(in) :: alpha
    !> Cached reciprocal-space coefficients
@@ -883,74 +873,50 @@ subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, ws
    !> Share of the atom pairs evaluated here, absent selects the complete work
    type(work_partition), intent(in), optional :: partition
 
-   integer :: iat, jat, img
-   real(wp) :: vec(3), rij(3), dG(3), dGr(3), dGd(3), dS(3, 3), dSr(3, 3), dSd(3, 3)
-   real(wp) :: rr, dE, dEd, eimg, erec, edir
-   real(wp) :: weight(size(wsc%tridx, 1)), dwdr(3, size(wsc%tridx, 1))
-   real(wp) :: dwdL(3, 3, size(wsc%tridx, 1))
+   integer :: iat, jat
+   real(wp) :: vec(3), dGr(3), dGd(3), dSr(3, 3), dSd(3, 3)
+   real(wp) :: rr, dEd, erec, edir
    real(wp), allocatable :: dtrans(:, :)
 
    call get_dir_trans(mol%lattice, dtrans)
 
    !$omp parallel do default(none) schedule(static, 1) reduction(+:dEdr, gradient, sigma) &
-   !$omp shared(mol, wsc, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
+   !$omp shared(mol, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
    !$omp shared(partition) &
-   !$omp private(iat, jat, dE, dG, dS, img, vec, rij, rr, dEd, dGd, dGr, dSd, dSr) &
-   !$omp private(eimg, erec, edir, weight, dwdr, dwdL)
+   !$omp private(iat, jat, vec, rr, dEd, dGd, dGr, dSd, dSr, erec, edir)
    do iat = 1, mol%nat
       do jat = 1, iat - 1
          if (.not.owns_pair(partition, iat, jat)) cycle
-         dE = 0.0_wp
-         dG(:) = 0.0_wp
-         dS(:, :) = 0.0_wp
-         rij = mol%xyz(:, iat) - mol%xyz(:, jat)
-         call get_wignerseitz_weights(wsc, jat, iat, rij, weight, dwdr, dwdL)
-         do img = 1, wsc%nimg(jat, iat)
-            vec(:) = -rij + wsc%trans(:, wsc%tridx(img, jat, iat))
-            rr = 0.5_wp * (rad(jat) + rad(iat))
+         vec(:) = mol%xyz(:, jat) - mol%xyz(:, iat)
+         rr = 0.5_wp * (rad(jat) + rad(iat))
 
-            call get_damat_sdq_rec_3d(vec, qat(iat), qat(jat), dpat(:, iat), dpat(:, jat), &
-               & qpat(:, iat), qpat(:, jat), ewald, dGr, dSr, erec)
-            call get_damat_sdq_dir_3d(vec, qat(iat), qat(jat), dpat(:, iat), dpat(:, jat), &
-               & qpat(:, iat), qpat(:, jat), rr, kdmp3, kdmp5, alpha, dtrans, dEd, dGd, dSd, edir)
-            eimg = erec + edir
-            dE = dE + dEd * weight(img)
-            dG = dG + (dGd + dGr) * weight(img) + eimg*dwdr(:, img)
-            dS = dS + (dSd + dSr) * weight(img) + eimg*dwdL(:, :, img)
-         end do
-         dEdr(iat) = dEdr(iat) + dE
-         dEdr(jat) = dEdr(jat) + dE
-         gradient(:, iat) = gradient(:, iat) + dG
-         gradient(:, jat) = gradient(:, jat) - dG
-         sigma = sigma + dS
+         call get_damat_sdq_rec_3d(vec, qat(iat), qat(jat), dpat(:, iat), dpat(:, jat), &
+            & qpat(:, iat), qpat(:, jat), ewald, dGr, dSr, erec)
+         call get_damat_sdq_dir_3d(vec, qat(iat), qat(jat), dpat(:, iat), dpat(:, jat), &
+            & qpat(:, iat), qpat(:, jat), rr, kdmp3, kdmp5, alpha, dtrans, dEd, dGd, dSd, edir)
+         dEdr(iat) = dEdr(iat) + dEd
+         dEdr(jat) = dEdr(jat) + dEd
+         gradient(:, iat) = gradient(:, iat) + dGd + dGr
+         gradient(:, jat) = gradient(:, jat) - dGd - dGr
+         sigma = sigma + dSd + dSr
       end do
    end do
 
    !$omp parallel do default(none) schedule(static, 1) reduction(+:dEdr, sigma) &
-   !$omp shared(mol, wsc, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
+   !$omp shared(mol, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
    !$omp shared(partition) &
-   !$omp private(iat, jat, dE, dG, dS, img, vec, rij, rr, dEd, dGd, dGr, dSd, dSr) &
-   !$omp private(eimg, erec, edir, weight, dwdr, dwdL)
+   !$omp private(iat, vec, rr, dEd, dGd, dGr, dSd, dSr, erec, edir)
    do iat = 1, mol%nat
       if (.not.owns_pair(partition, iat, iat)) cycle
-      dE = 0.0_wp
-      dS(:, :) = 0.0_wp
-      rij(:) = 0.0_wp
-      call get_wignerseitz_weights(wsc, iat, iat, rij, weight, dwdr, dwdL)
-      do img = 1, wsc%nimg(iat, iat)
-         vec(:) = wsc%trans(:, wsc%tridx(img, iat, iat))
-         rr = rad(iat)
+      vec(:) = 0.0_wp
+      rr = rad(iat)
 
-         call get_damat_sdq_rec_3d(vec, qat(iat), qat(iat), dpat(:, iat), dpat(:, iat), &
-            & qpat(:, iat), qpat(:, iat), ewald, dGr, dSr, erec)
-         call get_damat_sdq_dir_3d(vec, qat(iat), qat(iat), dpat(:, iat), dpat(:, iat), &
-            & qpat(:, iat), qpat(:, iat), rr, kdmp3, kdmp5, alpha, dtrans, dEd, dGd, dSd, edir)
-         eimg = erec + edir
-         dE = dE + dEd * weight(img)
-         dS = dS + (dSd + dSr) * weight(img) + eimg*dwdL(:, :, img)
-      end do
-      dEdr(iat) = dEdr(iat) + dE
-      sigma = sigma + 0.5_wp * dS
+      call get_damat_sdq_rec_3d(vec, qat(iat), qat(iat), dpat(:, iat), dpat(:, iat), &
+         & qpat(:, iat), qpat(:, iat), ewald, dGr, dSr, erec)
+      call get_damat_sdq_dir_3d(vec, qat(iat), qat(iat), dpat(:, iat), dpat(:, iat), &
+         & qpat(:, iat), qpat(:, iat), rr, kdmp3, kdmp5, alpha, dtrans, dEd, dGd, dSd, edir)
+      dEdr(iat) = dEdr(iat) + dEd
+      sigma = sigma + 0.5_wp * (dSd + dSr)
    end do
 end subroutine get_multipole_gradient_3d
 

@@ -27,7 +27,7 @@ module test_coulomb_charge
    use tblite_container_cache, only : container_cache
    use tblite_coulomb_cache, only : coulomb_cache
    use tblite_coulomb_charge, only : coulomb_charge_type, effective_coulomb, &
-      & new_effective_coulomb, harmonic_average, arithmetic_average, &
+      & new_effective_coulomb, harmonic_average, arithmetic_average, average_interface, &
       & gamma_coulomb, new_gamma_coulomb
    use tblite_coulomb_ewald, only : ewald_cache
    use tblite_cutoff, only : get_lattice_points
@@ -42,6 +42,31 @@ module test_coulomb_charge
    real(wp), parameter :: cutoff = 25.0_wp
    real(wp), parameter :: thr = 100*epsilon(1.0_wp)
    real(wp), parameter :: thr2 = sqrt(epsilon(1.0_wp))
+
+   !> Partial charges of the X23 oxalic acid (alpha) cell
+   real(wp), parameter :: qat_oxacb(16) = [&
+      & 3.41731844312030E-1_wp, 3.41716020106239E-1_wp, 3.41730526585671E-1_wp,&
+      & 3.41714427217954E-1_wp, 3.80996046757999E-1_wp, 3.80989821246195E-1_wp,&
+      & 3.81000747720282E-1_wp, 3.80990494183703E-1_wp,-3.70406587264474E-1_wp,&
+      &-3.70407565207006E-1_wp,-3.70417590212352E-1_wp,-3.70399716470705E-1_wp,&
+      &-3.52322260586075E-1_wp,-3.52304269439196E-1_wp,-3.52313440903261E-1_wp,&
+      &-3.52298498047004E-1_wp]
+   !> Partial charges of the X23 carbon dioxide cell
+   real(wp), parameter :: qat_co2(12) = [&
+      & 4.56275672862067E-1_wp, 4.56284770386671E-1_wp, 4.56284770386671E-1_wp,&
+      & 4.56284770386671E-1_wp,-2.28127680925611E-1_wp,-2.28138283131909E-1_wp,&
+      &-2.28145770512561E-1_wp,-2.28145770512561E-1_wp,-2.28150142163058E-1_wp,&
+      &-2.28145770512561E-1_wp,-2.28138283131909E-1_wp,-2.28138283131909E-1_wp]
+   !> Partial charges of the X23 ammonia cell
+   real(wp), parameter :: qat_ammonia(16) = [&
+      & 2.95376975876519E-1_wp, 2.95376975876519E-1_wp, 2.95376975876519E-1_wp,&
+      & 2.95329109335847E-1_wp, 2.95332441468412E-1_wp, 2.95347202855778E-1_wp,&
+      & 2.95347202855779E-1_wp, 2.95329109335848E-1_wp, 2.95332441468411E-1_wp,&
+      & 2.95347202855777E-1_wp, 2.95329109335847E-1_wp, 2.95332441468412E-1_wp,&
+      &-8.86118742099358E-1_wp,-8.86012815503436E-1_wp,-8.86012815503437E-1_wp,&
+      &-8.86012815503434E-1_wp]
+   !> Net charge added to neutral cells to test the neutralizing background
+   real(wp), parameter :: cell_charge = 0.3_wp
 
    abstract interface
       subroutine coulomb_maker(coulomb, mol, shell)
@@ -81,15 +106,21 @@ subroutine collect_coulomb_charge(testsuite)
       new_unittest("energy-atom-sc-e2", test_e_effective_oxacb_sc), &
       new_unittest("energy-atom-pbc-e2-alpha", test_e_effective_alpha), &
       new_unittest("charged-shell-pbc-e1-alpha", test_charged_effective_alpha), &
+      new_unittest("energy-atom-pbc-eceh-alpha", test_e_eceh_alpha), &
+      new_unittest("energy-atom-pbc-eipea1-alpha", test_e_eipea1_alpha), &
+      new_unittest("energy-atom-pbc-e2-charged-alpha", test_e_e2_charged_alpha), &
+      new_unittest("energy-atom-pbc-eceh-charged-alpha", test_e_eceh_charged_alpha), &
+      new_unittest("energy-atom-pbc-g1-charged-alpha", test_e_g1_charged_alpha), &
+      new_unittest("energy-atom-sc-eceh", test_e_eceh_oxacb_sc), &
       new_unittest("energy-atom-pbc-g1", test_e_gamma_urea), &
-      ! new_unittest("energy-atom-sc-g1", test_e_gamma_urea_sc), &
+      new_unittest("energy-atom-sc-g1", test_e_gamma_urea_sc), &
       new_unittest("energy-atom-g1", test_e_effective_m10), &
       new_unittest("energy-shell-g2", test_e_effective_m13), &
       new_unittest("gradient-atom-e1", test_g_effective_m03), &
       new_unittest("gradient-atom-e2", test_g_effective_m04), &
       new_unittest("gradient-shell-e1", test_g_effective_m08), &
       new_unittest("gradient-atom-pbc-e2", test_g_effective_co2), &
-      new_unittest("gradient-atom-pbc-wsc-threshold", test_g_effective_wsc_threshold), &
+      new_unittest("gradient-atom-pbc-eceh", test_g_eceh_co2), &
       new_unittest("gradient-atom-g1", test_g_effective_m11), &
       new_unittest("gradient-shell-g2", test_g_effective_m14), &
       new_unittest("gradient-atom-pbc-g1", test_g_effective_urea), &
@@ -98,7 +129,8 @@ subroutine collect_coulomb_charge(testsuite)
       new_unittest("sigma-atom-e2", test_s_effective_m06), &
       new_unittest("sigma-shell-e1", test_s_effective_m09), &
       new_unittest("sigma-atom-pbc-e2", test_s_effective_ammonia), &
-      new_unittest("sigma-atom-pbc-wsc-threshold", test_s_effective_wsc_threshold), &
+      new_unittest("sigma-atom-pbc-e2-charged", test_s_e2_charged_ammonia), &
+      new_unittest("sigma-atom-pbc-eceh", test_s_eceh_ammonia), &
       new_unittest("sigma-atom-g1", test_s_effective_m12), &
       new_unittest("sigma-shell-g2", test_s_effective_m15), &
       new_unittest("sigma-atom-pbc-g2", test_s_effective_pyrazine), &
@@ -197,12 +229,12 @@ subroutine test_ewald_cache(error)
    type(ewald_cache) :: cache
    real(wp) :: alpha, tolerance
    integer :: step
-   logical :: ko
+   integer :: max_power
 
    call get_structure(mol, "X23", "urea")
    alpha = 0.2_wp
    tolerance = epsilon(1.0_wp)
-   ko = .true.
+   max_power = 10
    do step = 1, 7
       select case(step)
       case(3)
@@ -212,14 +244,16 @@ subroutine test_ewald_cache(error)
       case(5)
          tolerance = 100*tolerance
       case(6:7)
-         ko = .not.ko
+         max_power = merge(1, 10, max_power == 10)
       case default
          continue
       end select
       block
          type(ewald_cache) :: fresh
-         call cache%update(mol%lattice, alpha, tolerance, ko)
-         call fresh%update(mol%lattice, alpha, tolerance, ko)
+         real(wp) :: short_cutoff
+         short_cutoff = merge(40.0_wp, 0.0_wp, max_power > 1)
+         call cache%update(mol%lattice, alpha, tolerance, max_power, short_cutoff)
+         call fresh%update(mol%lattice, alpha, tolerance, max_power, short_cutoff)
          call check(error, size(cache%weight), size(fresh%weight))
          if (allocated(error)) return
          call check(error, all(abs(cache%vec-fresh%vec) < thr) .and. &
@@ -231,15 +265,18 @@ subroutine test_ewald_cache(error)
          call check(error, abs(cache%vol-fresh%vol) < thr .and. &
             & all(abs(cache%dtrans-fresh%dtrans) < thr), "Reused real-space lattice data")
          if (allocated(error)) return
-         call check(error, allocated(cache%weight3) .eqv. ko)
+         call check(error, allocated(cache%weight_power) .eqv. (max_power > 1))
          if (allocated(error)) return
-         call check(error, allocated(cache%strans) .eqv. ko)
+         call check(error, allocated(cache%strans) .eqv. (short_cutoff > 0.0_wp))
          if (allocated(error)) return
-         if (ko) then
-            call check(error, all(abs(cache%weight3-fresh%weight3) < thr) .and. &
-               & all(abs(cache%strain3-fresh%strain3) < thr), "Reused 1/r^3 coefficients")
+         if (max_power > 1) then
+            call check(error, all(abs(cache%weight_power-fresh%weight_power) < thr) .and. &
+               & all(abs(cache%strain_power-fresh%strain_power) < thr), "Reused 1/r^n coefficients")
             if (allocated(error)) return
             call check(error, size(cache%strans, 2), size(fresh%strans, 2))
+            if (allocated(error)) return
+            call check(error, all(abs(cache%strans-fresh%strans) < thr), &
+               & "Reused short-range lattice data")
             if (allocated(error)) return
          end if
       end block
@@ -429,6 +466,56 @@ subroutine make_coulomb_eceh(coulomb, mol, shell)
    integer, parameter :: shell_count(20) = [&
       & 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 2, 3]
 
+   call make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
+      & shell_count, arithmetic_average)
+end subroutine make_coulomb_eceh
+
+!> Factory to create electrostatic objects based on IPEA1-xTB values
+subroutine make_coulomb_eipea1(coulomb, mol, shell)
+
+   !> New electrostatic object
+   class(coulomb_charge_type), allocatable, intent(out) :: coulomb
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Return a shell resolved object
+   logical, intent(in) :: shell
+
+   real(wp), parameter :: hubbard_parameter(20) = [&
+      & 0.404839_wp, 1.441379_wp, 0.196176_wp, 0.315230_wp, 0.608113_wp, &
+      & 0.639692_wp, 0.492599_wp, 0.717333_wp, 0.574104_wp, 0.612878_wp, &
+      & 0.146475_wp, 0.332890_wp, 0.221658_wp, 0.438331_wp, 0.637801_wp, &
+      & 0.455078_wp, 0.559471_wp, 0.529906_wp, 0.114358_wp, 0.134187_wp]
+   integer, parameter :: shell_count(20) = [&
+      & 2, 1, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 3, 3, 3, 3, 2, 3]
+
+   call make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
+      & shell_count, harmonic_average)
+end subroutine make_coulomb_eipea1
+
+!> Mataga-Nishimoto electrostatics (gexp = 1) with one hardness per element
+subroutine make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
+      & shell_count, average)
+
+   !> New electrostatic object
+   class(coulomb_charge_type), allocatable, intent(out) :: coulomb
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Return a shell resolved object
+   logical, intent(in) :: shell
+
+   !> Hardness for each element
+   real(wp), intent(in) :: hubbard_parameter(:)
+
+   !> Number of shells for each element
+   integer, intent(in) :: shell_count(:)
+
+   !> Averaging function for the hardness of a shell pair
+   procedure(average_interface) :: average
+
    real(wp), parameter :: gexp = 1.0_wp
    real(wp), allocatable :: hubbard(:, :)
    integer :: isp, izp, ish
@@ -444,15 +531,15 @@ subroutine make_coulomb_eceh(coulomb, mol, shell)
             hubbard(ish, isp) = hubbard_parameter(izp)
          end do
       end do
-      call new_effective_coulomb(tmp, mol, gexp, hubbard, arithmetic_average, &
+      call new_effective_coulomb(tmp, mol, gexp, hubbard, average, &
          & shell_count(mol%num))
    else
       hubbard = reshape(hubbard_parameter(mol%num), [1, mol%nid])
-      call new_effective_coulomb(tmp, mol, gexp, hubbard, arithmetic_average)
+      call new_effective_coulomb(tmp, mol, gexp, hubbard, average)
    end if
    call move_alloc(tmp, coulomb)
 
-end subroutine make_coulomb_eceh
+end subroutine make_coulomb_mataga_nishimoto
 
 !> Factory to create electrostatic objects based on GFN1-xTB values
 subroutine make_coulomb_g1(coulomb, mol, shell)
@@ -1092,23 +1179,13 @@ subroutine test_e_effective_oxacb(error)
    type(error_type), allocatable, intent(out) :: error
 
    type(structure_type) :: mol
-   real(wp), parameter :: qat(*) = [&
-      & 3.41731844312030E-1_wp, 3.41716020106239E-1_wp, 3.41730526585671E-1_wp,&
-      & 3.41714427217954E-1_wp, 3.80996046757999E-1_wp, 3.80989821246195E-1_wp,&
-      & 3.81000747720282E-1_wp, 3.80990494183703E-1_wp,-3.70406587264474E-1_wp,&
-      &-3.70407565207006E-1_wp,-3.70417590212352E-1_wp,-3.70399716470705E-1_wp,&
-      &-3.52322260586075E-1_wp,-3.52304269439196E-1_wp,-3.52313440903261E-1_wp,&
-      &-3.52298498047004E-1_wp]
    real(wp), allocatable :: qsh(:)
 
    call get_structure(mol, "X23", "oxacb")
-   call test_generic(error, mol, qat, qsh, make_coulomb_e2, &
-      & 0.094385739059833038_wp, thr2)
+   call test_generic(error, mol, qat_oxacb, qsh, make_coulomb_e2, &
+      & 0.094385902138951441_wp, thr2)
 
 end subroutine test_e_effective_oxacb
-
-
-
 
 
 subroutine test_e_effective_oxacb_sc(error)
@@ -1117,58 +1194,80 @@ subroutine test_e_effective_oxacb_sc(error)
    type(error_type), allocatable, intent(out) :: error
 
    type(structure_type) :: mol
-   real(wp), parameter :: qat1(*) = [&
-      & 3.41731844312030E-1_wp, 3.41716020106239E-1_wp, 3.41730526585671E-1_wp,&
-      & 3.41714427217954E-1_wp, 3.80996046757999E-1_wp, 3.80989821246195E-1_wp,&
-      & 3.81000747720282E-1_wp, 3.80990494183703E-1_wp,-3.70406587264474E-1_wp,&
-      &-3.70407565207006E-1_wp,-3.70417590212352E-1_wp,-3.70399716470705E-1_wp,&
-      &-3.52322260586075E-1_wp,-3.52304269439196E-1_wp,-3.52313440903261E-1_wp,&
-      &-3.52298498047004E-1_wp]
    integer, parameter :: supercell(*) = [2, 2, 2]
-   real(wp), parameter :: qat(*) = [spread(qat1, 2, product(supercell))]
+   real(wp), parameter :: qat(*) = [spread(qat_oxacb, 2, product(supercell))]
    real(wp), allocatable :: qsh(:)
 
    call get_structure(mol, "X23", "oxacb")
    call make_supercell(mol, supercell)
    call test_generic(error, mol, qat, qsh, make_coulomb_e2, &
-      & 0.094385739059833038_wp * real(product(supercell), wp), 1.0e-6_wp)
+      & 0.094385902138951441_wp * real(product(supercell), wp), 1.0e-6_wp)
 
 end subroutine test_e_effective_oxacb_sc
 
 
-subroutine test_e_effective_alpha(error)
-   type(error_type), allocatable, intent(out) :: error
+!> Total electrostatic energy of atomic charges, optionally with a scaled Ewald parameter
+function get_coulomb_energy(mol, qat, make_coulomb, alpha_scale) result(energy)
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+   !> Atomic partial charges
+   real(wp), intent(in) :: qat(:)
+   !> Factory to create new electrostatic objects
+   procedure(coulomb_maker) :: make_coulomb
+   !> Scaling of the Ewald splitting parameter of the cache
+   real(wp), intent(in) :: alpha_scale
+   !> Total electrostatic energy
+   real(wp) :: energy
 
-   type(structure_type) :: mol
    type(container_cache) :: cache
    class(coulomb_charge_type), allocatable :: coulomb
    type(wavefunction_type) :: wfn
-   real(wp) :: energy1(16), energy2(16)
-   real(wp), parameter :: qat(*) = [&
-      & 3.41731844312030E-1_wp, 3.41716020106239E-1_wp, 3.41730526585671E-1_wp,&
-      & 3.41714427217954E-1_wp, 3.80996046757999E-1_wp, 3.80989821246195E-1_wp,&
-      & 3.81000747720282E-1_wp, 3.80990494183703E-1_wp,-3.70406587264474E-1_wp,&
-      &-3.70407565207006E-1_wp,-3.70417590212352E-1_wp,-3.70399716470705E-1_wp,&
-      &-3.52322260586075E-1_wp,-3.52304269439196E-1_wp,-3.52313440903261E-1_wp,&
-      &-3.52298498047004E-1_wp]
+   real(wp) :: energies(mol%nat)
 
-   call get_structure(mol, "X23", "oxacb")
-   call make_coulomb_e2(coulomb, mol, .false.)
+   call make_coulomb(coulomb, mol, .false.)
    wfn%qat = reshape(qat, [size(qat), 1])
    wfn%qsh = wfn%qat
    call coulomb%update(mol, cache)
-   energy1 = 0.0_wp
-   call coulomb%get_energy(mol, cache, wfn, energy1)
-
    select type(ptr => cache%raw)
    type is(coulomb_cache)
-      ptr%alpha = 0.8_wp*ptr%alpha
+      ptr%alpha = alpha_scale*ptr%alpha
    end select
    call coulomb%update(mol, cache)
-   energy2 = 0.0_wp
-   call coulomb%get_energy(mol, cache, wfn, energy2)
+   energies = 0.0_wp
+   call coulomb%get_energy(mol, cache, wfn, energies)
+   energy = sum(energies)
+end function get_coulomb_energy
 
-   call check(error, sum(energy2), sum(energy1), thr=1.0e-8_wp)
+
+!> Converged lattice sums do not depend on the Ewald splitting parameter
+subroutine check_alpha_invariance(error, mol, qat, make_coulomb)
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+   !> Atomic partial charges
+   real(wp), intent(in) :: qat(:)
+   !> Factory to create new electrostatic objects
+   procedure(coulomb_maker) :: make_coulomb
+
+   real(wp) :: energy1, energy2
+
+   energy1 = get_coulomb_energy(mol, qat, make_coulomb, 1.0_wp)
+   energy2 = get_coulomb_energy(mol, qat, make_coulomb, 0.8_wp)
+   call check(error, energy2, energy1, thr=1.0e-8_wp)
+   if (allocated(error)) print*, energy1, energy2
+end subroutine check_alpha_invariance
+
+
+subroutine test_e_effective_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb, make_coulomb_e2)
 end subroutine test_e_effective_alpha
 
 
@@ -1189,7 +1288,8 @@ subroutine test_charged_effective_alpha(error)
 
    call new(mol, [8, 1], reshape([0.0_wp, 0.0_wp, 0.0_wp, 1.8_wp, 0.0_wp, 0.0_wp], [3, 2]), &
       & charge=-1.0_wp, lattice=lattice)
-   call make_coulomb_e1(coulomb, mol, .true.)
+   call make_coulomb_e1(coulomb, mol, .true., error)
+   if (allocated(error)) return
    wfn%qat = reshape([-1.25_wp, 0.25_wp], [2, 1])
    wfn%qsh = reshape([-0.5_wp, -0.75_wp, 0.2_wp, 0.05_wp], [4, 1])
    call coulomb%update(mol, cache)
@@ -1218,6 +1318,84 @@ subroutine test_charged_effective_alpha(error)
    if (allocated(error)) return
    call check(error, all(abs(sigma(:, :, 1) - sigma(:, :, 2)) < tol), "Strain derivative depends on alpha")
 end subroutine test_charged_effective_alpha
+subroutine test_e_eceh_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb, make_coulomb_eceh)
+end subroutine test_e_eceh_alpha
+
+
+subroutine test_e_eipea1_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb, make_coulomb_eipea1)
+end subroutine test_e_eipea1_alpha
+
+
+subroutine test_e_e2_charged_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb + cell_charge/size(qat_oxacb), make_coulomb_e2)
+end subroutine test_e_e2_charged_alpha
+
+
+subroutine test_e_eceh_charged_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb + cell_charge/size(qat_oxacb), make_coulomb_eceh)
+end subroutine test_e_eceh_charged_alpha
+
+
+subroutine test_e_g1_charged_alpha(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+
+   call get_structure(mol, "X23", "oxacb")
+   call check_alpha_invariance(error, mol, qat_oxacb + cell_charge/size(qat_oxacb), make_coulomb_g1)
+end subroutine test_e_g1_charged_alpha
+
+
+!> Supercell energies must scale with the number of cells
+subroutine test_e_eceh_oxacb_sc(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   integer, parameter :: supercell(*) = [2, 2, 2]
+   real(wp) :: energy_cell, energy_sc
+
+   call get_structure(mol, "X23", "oxacb")
+   energy_cell = get_coulomb_energy(mol, qat_oxacb, make_coulomb_eceh, 1.0_wp)
+   call make_supercell(mol, supercell)
+   energy_sc = get_coulomb_energy(mol, [spread(qat_oxacb, 2, product(supercell))], &
+      & make_coulomb_eceh, 1.0_wp)
+   call check(error, energy_sc, product(supercell)*energy_cell, thr=1.0e-7_wp)
+   if (allocated(error)) print*, product(supercell)*energy_cell, energy_sc
+end subroutine test_e_eceh_oxacb_sc
 
 
 subroutine test_e_gamma_urea(error)
@@ -1237,34 +1415,34 @@ subroutine test_e_gamma_urea(error)
 
    call get_structure(mol, "X23", "urea")
    call test_generic(error, mol, qat, qsh, make_coulomb_g1, &
-      & 0.12691941032308401_wp, thr2)
+      & 0.12790262152287965_wp, thr2)
 
 end subroutine test_e_gamma_urea
 
 
-! subroutine test_e_gamma_urea_sc(error)
-!
-!    !> Error handling
-!    type(error_type), allocatable, intent(out) :: error
-!
-!    type(structure_type) :: mol
-!    real(wp), parameter :: qat1(*) = [&
-!       & 5.55723890858218E-1_wp, 5.55765354442035E-1_wp, 2.50200231242017E-1_wp,&
-!       & 2.50282053284422E-1_wp, 2.39786980460652E-1_wp, 2.39895142481200E-1_wp,&
-!       & 2.50103678240412E-1_wp, 2.50425041601730E-1_wp, 2.39464477136495E-1_wp,&
-!       & 2.40360053062669E-1_wp,-4.38369096728919E-1_wp,-4.38451412936599E-1_wp,&
-!       &-4.38310020776279E-1_wp,-4.38617373848238E-1_wp,-6.59141030224988E-1_wp,&
-!       &-6.59117968294813E-1_wp]
-!    integer, parameter :: supercell(*) = [2, 2, 2]
-!    real(wp), parameter :: qat(*) = [spread(qat1, 2, product(supercell))]
-!    real(wp), allocatable :: qsh(:)
-!
-!    call get_structure(mol, "X23", "urea")
-!    call make_supercell(mol, supercell)
-!    call test_generic(error, mol, qat, qsh, make_coulomb_g1, &
-!       & 0.12692010121051550_wp * real(product(supercell), wp), thr2)
-!
-! end subroutine test_e_gamma_urea_sc
+subroutine test_e_gamma_urea_sc(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), parameter :: qat1(*) = [&
+      & 5.55723890858218E-1_wp, 5.55765354442035E-1_wp, 2.50200231242017E-1_wp,&
+      & 2.50282053284422E-1_wp, 2.39786980460652E-1_wp, 2.39895142481200E-1_wp,&
+      & 2.50103678240412E-1_wp, 2.50425041601730E-1_wp, 2.39464477136495E-1_wp,&
+      & 2.40360053062669E-1_wp,-4.38369096728919E-1_wp,-4.38451412936599E-1_wp,&
+      &-4.38310020776279E-1_wp,-4.38617373848238E-1_wp,-6.59141030224988E-1_wp,&
+      &-6.59117968294813E-1_wp]
+   integer, parameter :: supercell(*) = [2, 2, 2]
+   real(wp), parameter :: qat(*) = [spread(qat1, 2, product(supercell))]
+   real(wp), allocatable :: qsh(:)
+
+   call get_structure(mol, "X23", "urea")
+   call make_supercell(mol, supercell)
+   call test_generic(error, mol, qat, qsh, make_coulomb_g1, &
+      & 0.12790262152287965_wp * real(product(supercell), wp), thr2)
+
+end subroutine test_e_gamma_urea_sc
 
 
 subroutine make_supercell(mol, rep)
@@ -1364,15 +1542,10 @@ subroutine test_g_effective_co2(error)
    type(error_type), allocatable, intent(out) :: error
 
    type(structure_type) :: mol
-   real(wp), parameter :: qat(*) = [&
-      & 4.56275672862067E-1_wp, 4.56284770386671E-1_wp, 4.56284770386671E-1_wp,&
-      & 4.56284770386671E-1_wp,-2.28127680925611E-1_wp,-2.28138283131909E-1_wp,&
-      &-2.28145770512561E-1_wp,-2.28145770512561E-1_wp,-2.28150142163058E-1_wp,&
-      &-2.28145770512561E-1_wp,-2.28138283131909E-1_wp,-2.28138283131909E-1_wp]
    real(wp), allocatable :: qsh(:)
 
    call get_structure(mol, "X23", "CO2")
-   call test_numgrad(error, mol, qat, qsh, make_coulomb_e2)
+   call test_numgrad(error, mol, qat_co2, qsh, make_coulomb_e2)
 
 end subroutine test_g_effective_co2
 
@@ -1396,47 +1569,18 @@ end subroutine test_g_effective_co2_eceh
 
 
 
-subroutine get_wsc_threshold_data(mol, qat)
-   type(structure_type), intent(out) :: mol
-   real(wp), intent(out) :: qat(4)
-   real(wp), parameter :: lattice(3, 3) = reshape([&
-      & 9.8443924339969069e+00_wp, 0.0000000000000000e+00_wp, 0.0000000000000000e+00_wp, &
-      & 1.8324217570963925e-16_wp, 1.2929891210164604e+01_wp, 0.0000000000000000e+00_wp, &
-      &-3.4292776664769895e+00_wp,-1.3187722729054068e-16_wp, 7.0843328473678850e+00_wp], &
-      & [3, 3])
-   real(wp), parameter :: xyz(3, 4) = reshape([&
-      & 2.5327971360119164e+00_wp, 7.6865328842348353e+00_wp, 5.1068512324386246e+00_wp, &
-      & 4.8435816439599995e+00_wp, 5.0704351897845639e+00_wp, 1.8525511712619473e+00_wp, &
-      & 2.4980557992878332e+00_wp, 5.1301598052837294e+00_wp, 1.8231523180369940e+00_wp, &
-      & 3.2834913393893967e+00_wp, 1.1595530801406255e+01_wp, 1.6390839879163304e+00_wp], &
-      & [3, 4])
-   ! This pair used to cross the fixed 0.01 bohr^2 WSC image-equivalence threshold
-   ! within one finite-difference step, producing discontinuous derivatives.
-   qat = [0.5_wp, -0.5_wp, 0.5_wp, -0.5_wp]
-   call new(mol, [1, 8, 1, 8], xyz, lattice=lattice)
-end subroutine get_wsc_threshold_data
+subroutine test_g_eceh_co2(error)
 
-
-subroutine test_g_effective_wsc_threshold(error)
+   !> Error handling
    type(error_type), allocatable, intent(out) :: error
+
    type(structure_type) :: mol
-   real(wp) :: qat(4)
    real(wp), allocatable :: qsh(:)
 
-   call get_wsc_threshold_data(mol, qat)
-   call test_numgrad(error, mol, qat, qsh, make_coulomb_e1)
-end subroutine test_g_effective_wsc_threshold
+   call get_structure(mol, "X23", "CO2")
+   call test_numgrad(error, mol, qat_co2, qsh, make_coulomb_eceh)
 
-
-subroutine test_s_effective_wsc_threshold(error)
-   type(error_type), allocatable, intent(out) :: error
-   type(structure_type) :: mol
-   real(wp) :: qat(4)
-   real(wp), allocatable :: qsh(:)
-
-   call get_wsc_threshold_data(mol, qat)
-   call test_numsigma(error, mol, qat, qsh, make_coulomb_e1)
-end subroutine test_s_effective_wsc_threshold
+end subroutine test_g_eceh_co2
 
 
 subroutine test_g_effective_urea(error)
@@ -1529,17 +1673,10 @@ subroutine test_s_effective_ammonia(error)
    type(error_type), allocatable, intent(out) :: error
 
    type(structure_type) :: mol
-   real(wp), parameter :: qat(*) = [&
-      & 2.95376975876519E-1_wp, 2.95376975876519E-1_wp, 2.95376975876519E-1_wp,&
-      & 2.95329109335847E-1_wp, 2.95332441468412E-1_wp, 2.95347202855778E-1_wp,&
-      & 2.95347202855779E-1_wp, 2.95329109335848E-1_wp, 2.95332441468411E-1_wp,&
-      & 2.95347202855777E-1_wp, 2.95329109335847E-1_wp, 2.95332441468412E-1_wp,&
-      &-8.86118742099358E-1_wp,-8.86012815503436E-1_wp,-8.86012815503437E-1_wp,&
-      &-8.86012815503434E-1_wp]
    real(wp), allocatable :: qsh(:)
 
    call get_structure(mol, "X23", "ammonia")
-   call test_numsigma(error, mol, qat, qsh, make_coulomb_e2)
+   call test_numsigma(error, mol, qat_ammonia, qsh, make_coulomb_e2)
 
 end subroutine test_s_effective_ammonia
 
@@ -1564,6 +1701,35 @@ subroutine test_s_effective_pyrazine_eceh(error)
 
 end subroutine test_s_effective_pyrazine_eceh
 
+
+
+subroutine test_s_e2_charged_ammonia(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), allocatable :: qsh(:)
+
+   call get_structure(mol, "X23", "ammonia")
+   call test_numsigma(error, mol, qat_ammonia + cell_charge/size(qat_ammonia), qsh, &
+      & make_coulomb_e2)
+
+end subroutine test_s_e2_charged_ammonia
+
+
+subroutine test_s_eceh_ammonia(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   real(wp), allocatable :: qsh(:)
+
+   call get_structure(mol, "X23", "ammonia")
+   call test_numsigma(error, mol, qat_ammonia, qsh, make_coulomb_eceh)
+
+end subroutine test_s_eceh_ammonia
 
 
 subroutine test_s_effective_pyrazine(error)
@@ -1834,8 +2000,7 @@ subroutine test_ceh_potsigma_co2(error)
    type(structure_type) :: mol
 
    call get_structure(mol, "X23", "CO2")
-   ! MIC Wigner-Seitz image set is non-smooth for this strained cell.
-   ! Skip finite-difference sigma check for this degenerate periodic case.
+   call test_numpotsigma(error, mol, get_charges_effceh, make_coulomb_eceh, .false.)
 
 end subroutine test_ceh_potsigma_co2
 

@@ -370,6 +370,13 @@ subroutine add_coulomb(calc, mol, param, irc, error)
       call get_shell_hardness(mol, param, irc, hardness)
       select case(param%charge%kernel)
       case(coulomb_kernel%effective)
+         ! Periodic lattice sums are only implemented for gexp = 1 and gexp = 2
+         if (any(mol%periodic) .and. abs(param%charge%gexp - 1.0_wp) > sqrt(epsilon(1.0_wp)) &
+            & .and. abs(param%charge%gexp - 2.0_wp) > sqrt(epsilon(1.0_wp))) then
+            call fatal_error(error, "Periodic effective Coulomb kernel requires "// &
+               & "gexp = 1 or gexp = 2")
+            return
+         end if
          block
             type(effective_coulomb), allocatable :: es2
             allocate(es2)
