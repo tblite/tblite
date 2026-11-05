@@ -19,7 +19,7 @@
 
 !> Isotropic second-order electrostatics using an effective Coulomb operator
 module tblite_coulomb_charge_effective
-   use mctc_env, only : wp
+   use mctc_env, only : wp, error_type, fatal_error
    use mctc_io, only : structure_type
    use mctc_io_math, only : outerprod
    use tblite_coulomb_cache, only : coulomb_cache
@@ -84,7 +84,7 @@ module tblite_coulomb_charge_effective
 contains
 
 !> Construct new effective electrostatic interaction container
-subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
+subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell, error)
    !> Instance of the electrostatic container
    type(effective_coulomb), intent(out) :: self
    !> Molecular structure data
@@ -97,6 +97,8 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
    real(wp), intent(in) :: hubbard(:, :)
    !> Number of shells for each species
    integer, intent(in), optional :: nshell(:)
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    integer :: mshell
    integer :: isp, jsp, ish, jsh, ind, iat, n, npow
@@ -144,7 +146,8 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
    end if
 
    ! Expansion coefficients c_n = w_n a^(n-1) of the kernel in 1/r^n, a = 1/gam,
-   ! only available for the Klopman-Ohno and the Mataga-Nishimoto kernel
+   ! only available for the Klopman-Ohno and the Mataga-Nishimoto kernel,
+   ! which restricts the periodic lattice sums to these two kernels
    weight(:) = 0.0_wp
    if (abs(gexp - 2.0_wp) < eps) then
       npow = 2*ubound(ko_binomial, 1) + 1
@@ -155,6 +158,10 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
       weight(:npow) = [((-1.0_wp)**(n-1), n = 1, npow)]
       self%kernel = kernel_mn
    else
+      if (any(mol%periodic)) then
+         call fatal_error(error, "Periodic effective Coulomb kernel requires gexp = 1 or gexp = 2")
+         return
+      end if
       npow = 0
    end if
 

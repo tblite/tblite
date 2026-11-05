@@ -69,11 +69,12 @@ module test_coulomb_charge
    real(wp), parameter :: cell_charge = 0.3_wp
 
    abstract interface
-      subroutine coulomb_maker(coulomb, mol, shell)
-         import :: coulomb_charge_type, structure_type
+      subroutine coulomb_maker(coulomb, mol, shell, error)
+         import :: coulomb_charge_type, structure_type, error_type
          class(coulomb_charge_type), allocatable, intent(out) :: coulomb
          type(structure_type), intent(in) :: mol
          logical, intent(in) :: shell
+         type(error_type), allocatable, intent(out) :: error
       end subroutine coulomb_maker
    end interface
 
@@ -99,6 +100,7 @@ subroutine collect_coulomb_charge(testsuite)
    testsuite = [ &
       new_unittest("local-blocks", test_local_blocks), &
       new_unittest("ewald-cache", test_ewald_cache), &
+      new_unittest("effective-gexp", test_effective_gexp), &
       new_unittest("energy-atom-e1", test_e_effective_m01), &
       new_unittest("energy-atom-e2", test_e_effective_m02), &
       new_unittest("energy-shell-e1", test_e_effective_m07), &
@@ -166,12 +168,13 @@ subroutine test_local_blocks(error)
       do model = 1, 3
          select case(model)
          case(1)
-            call make_coulomb_e2(coulomb, mol, .true.)
+            call make_coulomb_e2(coulomb, mol, .true., error)
          case(2)
-            call make_coulomb_eceh(coulomb, mol, .true.)
+            call make_coulomb_eceh(coulomb, mol, .true., error)
          case default
-            call make_coulomb_g2(coulomb, mol, .true.)
+            call make_coulomb_g2(coulomb, mol, .true., error)
          end select
+         if (allocated(error)) return
          nsh = sum(coulomb%nshell)
          allocate(reference(nsh, nsh), total(nsh, nsh), source=0.0_wp)
          call coulomb%update(mol, cache)
@@ -283,6 +286,29 @@ subroutine test_ewald_cache(error)
    end do
 end subroutine test_ewald_cache
 
+!> Periodic lattice sums of the effective kernel exist only for gexp = 1 and gexp = 2
+subroutine test_effective_gexp(error)
+   type(error_type), allocatable, intent(out) :: error
+   type(structure_type) :: mol
+   type(effective_coulomb) :: coulomb
+   type(error_type), allocatable :: stat
+   real(wp), parameter :: hubbard(1, 2) = reshape([0.4_wp, 0.5_wp], [1, 2])
+   real(wp), parameter :: gexp(3) = [1.0_wp, 1.5_wp, 2.0_wp]
+   integer :: ipbc, ig
+
+   do ipbc = 1, 2
+      call get_structure(mol, "X23", "CO2")
+      if (ipbc == 1) mol%periodic(:) = .false.
+      do ig = 1, size(gexp)
+         call new_effective_coulomb(coulomb, mol, gexp(ig), hubbard, harmonic_average, &
+            & error=stat)
+         call check(error, allocated(stat) .eqv. (ipbc == 2 .and. ig == 2), &
+            & "Unexpected error state for the effective kernel")
+         if (allocated(error)) return
+      end do
+   end do
+end subroutine test_effective_gexp
+
 !> Factory to setup the CEH basis set for testing of the potential (gradient)
 subroutine make_basis(bas, mol, ng)
    type(basis_type), intent(out) :: bas
@@ -336,7 +362,7 @@ end subroutine make_basis
 
 
 !> Factory to create electrostatic objects based on GFN1-xTB values
-subroutine make_coulomb_e1(coulomb, mol, shell)
+subroutine make_coulomb_e1(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -346,6 +372,9 @@ subroutine make_coulomb_e1(coulomb, mol, shell)
 
    !> Return a shell resolved object
    logical, intent(in) :: shell
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.470099_wp, 1.441379_wp, 0.205342_wp, 0.274022_wp, 0.340530_wp, &
@@ -381,17 +410,17 @@ subroutine make_coulomb_e1(coulomb, mol, shell)
          end do
       end do
       call new_effective_coulomb(tmp, mol, gexp, hubbard, harmonic_average, &
-         & shell_count(mol%num))
+         & shell_count(mol%num), error)
    else
       hubbard = reshape(hubbard_parameter(mol%num), [1, mol%nid])
-      call new_effective_coulomb(tmp, mol, gexp, hubbard, harmonic_average)
+      call new_effective_coulomb(tmp, mol, gexp, hubbard, harmonic_average, error=error)
    end if
    call move_alloc(tmp, coulomb)
 
 end subroutine make_coulomb_e1
 
 !> Factory to create electrostatic objects based on GFN2-xTB values
-subroutine make_coulomb_e2(coulomb, mol, shell)
+subroutine make_coulomb_e2(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -401,6 +430,9 @@ subroutine make_coulomb_e2(coulomb, mol, shell)
 
    !> Return a shell resolved object
    logical, intent(in) :: shell
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.405771_wp, 0.642029_wp, 0.245006_wp, 0.684789_wp, 0.513556_wp, &
@@ -436,17 +468,17 @@ subroutine make_coulomb_e2(coulomb, mol, shell)
          end do
       end do
       call new_effective_coulomb(tmp, mol, gexp, hubbard, arithmetic_average, &
-         & shell_count(mol%num))
+         & shell_count(mol%num), error)
    else
       hubbard = reshape(hubbard_parameter(mol%num), [1, mol%nid])
-      call new_effective_coulomb(tmp, mol, gexp, hubbard, arithmetic_average)
+      call new_effective_coulomb(tmp, mol, gexp, hubbard, arithmetic_average, error=error)
    end if
    call move_alloc(tmp, coulomb)
 
 end subroutine make_coulomb_e2
 
 !> Factory to create electrostatic objects based on CEH values
-subroutine make_coulomb_eceh(coulomb, mol, shell)
+subroutine make_coulomb_eceh(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -456,6 +488,9 @@ subroutine make_coulomb_eceh(coulomb, mol, shell)
 
    !> Return a shell resolved object
    logical, intent(in) :: shell
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.47259288_wp, 0.92203391_wp, 0.17452888_wp, 0.25700733_wp, &
@@ -467,11 +502,11 @@ subroutine make_coulomb_eceh(coulomb, mol, shell)
       & 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 2, 3]
 
    call make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
-      & shell_count, arithmetic_average)
+      & shell_count, arithmetic_average, error)
 end subroutine make_coulomb_eceh
 
 !> Factory to create electrostatic objects based on IPEA1-xTB values
-subroutine make_coulomb_eipea1(coulomb, mol, shell)
+subroutine make_coulomb_eipea1(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -482,6 +517,9 @@ subroutine make_coulomb_eipea1(coulomb, mol, shell)
    !> Return a shell resolved object
    logical, intent(in) :: shell
 
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.404839_wp, 1.441379_wp, 0.196176_wp, 0.315230_wp, 0.608113_wp, &
       & 0.639692_wp, 0.492599_wp, 0.717333_wp, 0.574104_wp, 0.612878_wp, &
@@ -491,12 +529,12 @@ subroutine make_coulomb_eipea1(coulomb, mol, shell)
       & 2, 1, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 3, 3, 3, 3, 2, 3]
 
    call make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
-      & shell_count, harmonic_average)
+      & shell_count, harmonic_average, error)
 end subroutine make_coulomb_eipea1
 
 !> Mataga-Nishimoto electrostatics (gexp = 1) with one hardness per element
 subroutine make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter, &
-      & shell_count, average)
+      & shell_count, average, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -516,6 +554,9 @@ subroutine make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter,
    !> Averaging function for the hardness of a shell pair
    procedure(average_interface) :: average
 
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
    real(wp), parameter :: gexp = 1.0_wp
    real(wp), allocatable :: hubbard(:, :)
    integer :: isp, izp, ish
@@ -532,17 +573,17 @@ subroutine make_coulomb_mataga_nishimoto(coulomb, mol, shell, hubbard_parameter,
          end do
       end do
       call new_effective_coulomb(tmp, mol, gexp, hubbard, average, &
-         & shell_count(mol%num))
+         & shell_count(mol%num), error)
    else
       hubbard = reshape(hubbard_parameter(mol%num), [1, mol%nid])
-      call new_effective_coulomb(tmp, mol, gexp, hubbard, average)
+      call new_effective_coulomb(tmp, mol, gexp, hubbard, average, error=error)
    end if
    call move_alloc(tmp, coulomb)
 
 end subroutine make_coulomb_mataga_nishimoto
 
 !> Factory to create electrostatic objects based on GFN1-xTB values
-subroutine make_coulomb_g1(coulomb, mol, shell)
+subroutine make_coulomb_g1(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -552,6 +593,9 @@ subroutine make_coulomb_g1(coulomb, mol, shell)
 
    !> Return a shell resolved object
    logical, intent(in) :: shell
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.470099_wp, 1.441379_wp, 0.205342_wp, 0.274022_wp, 0.340530_wp, &
@@ -597,7 +641,7 @@ end subroutine make_coulomb_g1
 
 
 !> Factory to create electrostatic objects based on GFN1-xTB values
-subroutine make_coulomb_g2(coulomb, mol, shell)
+subroutine make_coulomb_g2(coulomb, mol, shell, error)
 
    !> New electrostatic object
    class(coulomb_charge_type), allocatable, intent(out) :: coulomb
@@ -607,6 +651,9 @@ subroutine make_coulomb_g2(coulomb, mol, shell)
 
    !> Return a shell resolved object
    logical, intent(in) :: shell
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), parameter :: hubbard_parameter(20) = [&
       & 0.405771_wp, 0.642029_wp, 0.245006_wp, 0.684789_wp, 0.513556_wp, &
@@ -756,7 +803,8 @@ subroutine test_generic(error, mol, qat, qsh, make_coulomb, ref, thr_in)
       wfn%qsh = reshape(qat, [size(qat), 1])
    end if
    wfn%qat = reshape(qat, [size(qat), 1])
-   call make_coulomb(coulomb, mol, present(qsh))
+   call make_coulomb(coulomb, mol, present(qsh), error)
+   if (allocated(error)) return
    call coulomb%update(mol, cache)
    call coulomb%get_energy(mol, cache, wfn, energy)
 
@@ -805,7 +853,8 @@ subroutine test_numgrad(error, mol, qat, qsh, make_coulomb)
       wfn%qsh = reshape(qat, [size(qat), 1])
    end if
    wfn%qat = reshape(qat, [size(qat), 1])
-   call make_coulomb(coulomb, mol, present(qsh))
+   call make_coulomb(coulomb, mol, present(qsh), error)
+   if (allocated(error)) return
 
    do iat = 1, mol%nat
       do ic = 1, 3
@@ -884,7 +933,8 @@ subroutine test_numpotgrad(error, mol, get_charges, make_coulomb, shell)
    call new_wavefunction(wfn, mol%nat, bas%nsh, bas%nao, 1, 0.0_wp, .true.)
    call new_potential(potr, mol, bas, 1, .true.)
    call new_potential(potl, mol, bas, 1, .true.)
-   call make_coulomb(coulomb, mol, shell)
+   call make_coulomb(coulomb, mol, shell, error)
+   if (allocated(error)) return
 
    if(shell) then
       allocate(numpotgrad(3, mol%nat, bas%nsh), source=0.0_wp)
@@ -975,7 +1025,8 @@ subroutine test_numsigma(error, mol, qat, qsh, make_coulomb)
       wfn%qsh = reshape(qat, [size(qat), 1])
    end if
    wfn%qat = reshape(qat, [size(qat), 1])
-   call make_coulomb(coulomb, mol, present(qsh))
+   call make_coulomb(coulomb, mol, present(qsh), error)
+   if (allocated(error)) return
 
    eps(:, :) = unity
    xyz(:, :) = mol%xyz
@@ -1048,7 +1099,8 @@ subroutine test_numpotsigma(error, mol, get_charges, make_coulomb, shell)
    call new_wavefunction(wfn, mol%nat, bas%nsh, bas%nao, 1, 0.0_wp, .true.)
    call new_potential(potr, mol, bas, 1, .true.)
    call new_potential(potl, mol, bas, 1, .true.)
-   call make_coulomb(coulomb, mol, shell)
+   call make_coulomb(coulomb, mol, shell, error)
+   if (allocated(error)) return
 
    if(shell) then
       allocate(numpotsigma(3, 3, bas%nsh), source=0.0_wp)
@@ -1207,7 +1259,9 @@ end subroutine test_e_effective_oxacb_sc
 
 
 !> Total electrostatic energy of atomic charges, optionally with a scaled Ewald parameter
-function get_coulomb_energy(mol, qat, make_coulomb, alpha_scale) result(energy)
+subroutine get_coulomb_energy(error, mol, qat, make_coulomb, alpha_scale, energy)
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Atomic partial charges
@@ -1217,14 +1271,15 @@ function get_coulomb_energy(mol, qat, make_coulomb, alpha_scale) result(energy)
    !> Scaling of the Ewald splitting parameter of the cache
    real(wp), intent(in) :: alpha_scale
    !> Total electrostatic energy
-   real(wp) :: energy
+   real(wp), intent(out) :: energy
 
    type(container_cache) :: cache
    class(coulomb_charge_type), allocatable :: coulomb
    type(wavefunction_type) :: wfn
    real(wp) :: energies(mol%nat)
 
-   call make_coulomb(coulomb, mol, .false.)
+   call make_coulomb(coulomb, mol, .false., error)
+   if (allocated(error)) return
    wfn%qat = reshape(qat, [size(qat), 1])
    wfn%qsh = wfn%qat
    call coulomb%update(mol, cache)
@@ -1236,7 +1291,7 @@ function get_coulomb_energy(mol, qat, make_coulomb, alpha_scale) result(energy)
    energies = 0.0_wp
    call coulomb%get_energy(mol, cache, wfn, energies)
    energy = sum(energies)
-end function get_coulomb_energy
+end subroutine get_coulomb_energy
 
 
 !> Converged lattice sums do not depend on the Ewald splitting parameter
@@ -1252,8 +1307,10 @@ subroutine check_alpha_invariance(error, mol, qat, make_coulomb)
 
    real(wp) :: energy1, energy2
 
-   energy1 = get_coulomb_energy(mol, qat, make_coulomb, 1.0_wp)
-   energy2 = get_coulomb_energy(mol, qat, make_coulomb, 0.8_wp)
+   call get_coulomb_energy(error, mol, qat, make_coulomb, 1.0_wp, energy1)
+   if (allocated(error)) return
+   call get_coulomb_energy(error, mol, qat, make_coulomb, 0.8_wp, energy2)
+   if (allocated(error)) return
    call check(error, energy2, energy1, thr=1.0e-8_wp)
    if (allocated(error)) print*, energy1, energy2
 end subroutine check_alpha_invariance
@@ -1389,10 +1446,12 @@ subroutine test_e_eceh_oxacb_sc(error)
    real(wp) :: energy_cell, energy_sc
 
    call get_structure(mol, "X23", "oxacb")
-   energy_cell = get_coulomb_energy(mol, qat_oxacb, make_coulomb_eceh, 1.0_wp)
+   call get_coulomb_energy(error, mol, qat_oxacb, make_coulomb_eceh, 1.0_wp, energy_cell)
+   if (allocated(error)) return
    call make_supercell(mol, supercell)
-   energy_sc = get_coulomb_energy(mol, [spread(qat_oxacb, 2, product(supercell))], &
-      & make_coulomb_eceh, 1.0_wp)
+   call get_coulomb_energy(error, mol, [spread(qat_oxacb, 2, product(supercell))], &
+      & make_coulomb_eceh, 1.0_wp, energy_sc)
+   if (allocated(error)) return
    call check(error, energy_sc, product(supercell)*energy_cell, thr=1.0e-7_wp)
    if (allocated(error)) print*, product(supercell)*energy_cell, energy_sc
 end subroutine test_e_eceh_oxacb_sc

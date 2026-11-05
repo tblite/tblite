@@ -927,7 +927,8 @@ contains
       call add_ncoord_en(calc, mol, error)
       if(allocated(error)) return
       call add_hamiltonian(calc, mol)
-      call add_coulomb(calc, mol)
+      call add_coulomb(calc, mol, error)
+      if (allocated(error)) return
 
    end subroutine new_ceh_calculator
 
@@ -1003,11 +1004,13 @@ contains
 
    end subroutine add_hamiltonian
 
-   subroutine add_coulomb(calc, mol)
+   subroutine add_coulomb(calc, mol, error)
       !> Instance of the xTB evaluator
       type(xtb_calculator), intent(inout) :: calc
       !> Molecular structure data
       type(structure_type), intent(in) :: mol
+      !> Error handling
+      type(error_type), allocatable, intent(out) :: error
 
       real(wp), allocatable :: hardness(:, :), hubbard_derivs(:, :)
       type(effective_coulomb), allocatable :: es2
@@ -1015,7 +1018,8 @@ contains
       allocate(calc%coulomb)
       allocate(es2)
       call get_atomic_hardness(mol, calc%bas, hardness)
-      call new_effective_coulomb(es2, mol, gexp, hardness, arithmetic_average)
+      call new_effective_coulomb(es2, mol, gexp, hardness, arithmetic_average, error=error)
+      if (allocated(error)) return
       call move_alloc(es2, calc%coulomb%es2)
 
       allocate(calc%coulomb%es3)
