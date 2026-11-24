@@ -215,10 +215,10 @@ subroutine get_molecular_quadrupole_moment(mol, qat, dpat, qpat, qpmom)
       cart(5) = mol%xyz(2, iat) * (vec(3) + dpat(3, iat)) + dpat(2, iat)*mol%xyz(3, iat)
       tr = 0.5_wp * (cart(1) + cart(3) + cart(6))
       cart(1) = 1.5_wp * cart(1) - tr
-      cart(2) = 3.0_wp * cart(2)
+      cart(2) = 1.5_wp * cart(2)
       cart(3) = 1.5_wp * cart(3) - tr
-      cart(4) = 3.0_wp * cart(4)
-      cart(5) = 3.0_wp * cart(5)
+      cart(4) = 1.5_wp * cart(4)
+      cart(5) = 1.5_wp * cart(5)
       cart(6) = 1.5_wp * cart(6) - tr
       qpmom(:) = qpmom(:) + qpat(:, iat) + cart
    end do
