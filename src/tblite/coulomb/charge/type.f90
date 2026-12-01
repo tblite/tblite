@@ -401,7 +401,7 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    real(wp) :: qq, rij(3), dGp(3), dSp(3, 3)
    real(wp) :: dG(3, maxval(self%nshell), maxval(self%nshell))
    real(wp) :: dS(3, 3, maxval(self%nshell), maxval(self%nshell))
-   real(wp), allocatable :: qvec(:)
+   real(wp), allocatable :: qvec(:), gradient_local(:, :), sigma_local(:, :)
 
    call view(cache, ptr)
    if (self%shell_resolved) then
@@ -412,9 +412,13 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    periodic = any(mol%periodic)
 
    ! Contract each atom pair right away, the derivatives of the Coulomb matrix are never stored
-   !$omp parallel do default(none) schedule(static, 1) reduction(+:gradient, sigma) &
-   !$omp shared(self, mol, ptr, qvec, periodic) &
-   !$omp private(iat, jat, ii, jj, ish, jsh, ic, qq, rij, dGp, dSp, dG, dS)
+   !$omp parallel default(none) &
+   !$omp shared(self, mol, ptr, qvec, periodic, gradient, sigma) &
+   !$omp private(iat, jat, ii, jj, ish, jsh, ic, qq, rij, dGp, dSp, dG, dS) &
+   !$omp private(gradient_local, sigma_local)
+   allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
+   allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
+   !$omp do schedule(static, 1)
    do iat = 1, mol%nat
       ii = self%offset(iat)
       do jat = 1, iat-1
@@ -437,20 +441,27 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
                dSp(:, ic) = dGp*rij(ic)
             end do
          end if
-         gradient(:, iat) = gradient(:, iat) + dGp
-         gradient(:, jat) = gradient(:, jat) - dGp
-         sigma = sigma + dSp
+         gradient_local(:, iat) = gradient_local(:, iat) + dGp
+         gradient_local(:, jat) = gradient_local(:, jat) - dGp
+         sigma_local = sigma_local + dSp
       end do
 
       if (.not.periodic .or. .not.owns_pair(self%partition, iat, iat)) cycle
       call self%get_pair_derivs(mol, ptr, iat, iat, dG, dS)
       do ish = 1, self%nshell(iat)
          do jsh = 1, ish-1
-            sigma = sigma + dS(:, :, jsh, ish)*(qvec(ii+ish)*qvec(ii+jsh))
+            sigma_local = sigma_local + dS(:, :, jsh, ish)*(qvec(ii+ish)*qvec(ii+jsh))
          end do
-         sigma = sigma + dS(:, :, ish, ish)*(0.5_wp*qvec(ii+ish)**2)
+         sigma_local = sigma_local + dS(:, :, ish, ish)*(0.5_wp*qvec(ii+ish)**2)
       end do
    end do
+   !$omp end do
+   !$omp critical (coulomb_gradient_)
+   gradient = gradient + gradient_local
+   sigma = sigma + sigma_local
+   !$omp end critical (coulomb_gradient_)
+   deallocate(gradient_local, sigma_local)
+   !$omp end parallel
 end subroutine get_gradient
 
 
