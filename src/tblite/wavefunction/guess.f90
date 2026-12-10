@@ -19,7 +19,7 @@
 
 !> Implementation of the guess wavefunctions
 module tblite_wavefunction_guess
-   use mctc_env, only : wp, error_type, fatal_error
+   use mctc_env, only : wp, error_type
    use mctc_io, only : structure_type
    use multicharge, only : mchrg_model_type, get_eeq_charges, get_eeqbc_charges
    use tblite_ceh_ceh, only : new_ceh_calculator
@@ -51,6 +51,11 @@ module tblite_wavefunction_guess
       module procedure eeqbc_guess_qat
       module procedure eeqbc_guess_qsh
    end interface eeqbc_guess
+
+   interface ceh_guess
+      module procedure ceh_guess_qat
+      module procedure ceh_guess_qsh
+   end interface ceh_guess
 
 contains
 
@@ -109,7 +114,8 @@ subroutine eeqbc_guess_qsh(mol, calc, wfn, error)
    call shell_partition(mol, calc, wfn)
 end subroutine eeqbc_guess_qsh
 
-subroutine ceh_guess(ctx, mol, calc, wfn, accuracy, error, etemp, verbosity)
+subroutine ceh_guess_qat(ctx, mol, charges, dpat, accuracy, error, efield, etemp, &
+      & verbosity)
 
    !> Calculation context
    type(context_type), intent(inout) :: ctx
@@ -117,7 +123,65 @@ subroutine ceh_guess(ctx, mol, calc, wfn, accuracy, error, etemp, verbosity)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
 
-   !> Tight-binding calculator providing the basis and the interactions
+   !> Atomic charges
+   real(wp), intent(inout) :: charges(:)
+
+   !> Atomic dipole moments
+   real(wp), intent(inout) :: dpat(:, :)
+
+   !> Accuracy for the CEH calculation
+   real(wp), intent(in) :: accuracy
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   !> Electric field in atomic units
+   real(wp), intent(in), optional :: efield(:)
+
+   !> Electronic temperature of the CEH calculation in hartree, default 4000 K
+   real(wp), intent(in), optional :: etemp
+
+   !> Verbosity of the CEH calculation
+   integer, intent(in), optional :: verbosity
+
+   type(xtb_calculator) :: calc_ceh
+   type(wavefunction_type) :: wfn_ceh
+   class(container_type), allocatable :: cont
+   real(wp) :: kt
+
+   kt = ceh_guess_etemp
+   if (present(etemp)) kt = etemp
+
+   call new_ceh_calculator(calc_ceh, mol, error)
+   if (allocated(error)) return
+
+   call new_wavefunction(wfn_ceh, mol%nat, calc_ceh%bas%nsh, calc_ceh%bas%nao, 1, kt)
+   if (present(efield)) then
+      cont = electric_field(efield)
+      call calc_ceh%push_back(cont)
+   end if
+   call calc_ceh%set_partition(ctx%partition)
+
+   call ceh_singlepoint(ctx, calc_ceh, mol, wfn_ceh, accuracy, verbosity)
+   if (ctx%failed()) then
+      call ctx%get_error(error)
+      error%message = "CEH guess failed: "//error%message
+      return
+   end if
+
+   charges(:) = wfn_ceh%qat(:, 1)
+   dpat(:, :) = wfn_ceh%dpat(:, :, 1)
+end subroutine ceh_guess_qat
+
+subroutine ceh_guess_qsh(ctx, mol, calc, wfn, accuracy, error, etemp, verbosity)
+
+   !> Calculation context
+   type(context_type), intent(inout) :: ctx
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Tight-binding calculator providing the basis and the electric fields
    type(xtb_calculator), intent(in) :: calc
 
    !> Wavefunction data
@@ -135,45 +199,31 @@ subroutine ceh_guess(ctx, mol, calc, wfn, accuracy, error, etemp, verbosity)
    !> Verbosity of the CEH calculation
    integer, intent(in), optional :: verbosity
 
-   type(xtb_calculator) :: calc_ceh
-   type(wavefunction_type) :: wfn_ceh
-   real(wp) :: kt
+   real(wp), allocatable :: efield(:), dpat(:, :)
 
-   kt = ceh_guess_etemp
-   if (present(etemp)) kt = etemp
-
-   call new_ceh_calculator(calc_ceh, mol, error)
+   call get_electric_field(calc, efield)
+   allocate(dpat(3, mol%nat))
+   call ceh_guess_qat(ctx, mol, wfn%qat(:, 1), dpat, accuracy, error, efield, etemp, &
+      & verbosity)
    if (allocated(error)) return
 
-   call new_wavefunction(wfn_ceh, mol%nat, calc_ceh%bas%nsh, calc_ceh%bas%nao, 1, kt)
-   call add_electric_fields(calc, calc_ceh)
-   call calc_ceh%set_partition(ctx%partition)
-
-   call ceh_singlepoint(ctx, calc_ceh, mol, wfn_ceh, accuracy, verbosity)
-   if (ctx%failed()) then
-      call ctx%get_error(error)
-      error%message = "CEH guess failed: "//error%message
-      return
-   end if
-
+   ! The atomic dipole moments of CEH are not used as guess
    wfn%dpat(:, :, 1) = 0.0_wp
-   wfn%qat(:, 1) = wfn_ceh%qat(:, 1)
    call shell_partition(mol, calc, wfn)
-end subroutine ceh_guess
+end subroutine ceh_guess_qsh
 
 
-!> Add a copy of every electric field of a calculator to another calculator
-subroutine add_electric_fields(calc, target)
+!> Sum of the electric fields of a calculator, unallocated without any field
+subroutine get_electric_field(calc, efield)
 
    !> Calculator providing the electric fields
    type(xtb_calculator), intent(in) :: calc
 
-   !> Calculator receiving the electric fields
-   type(xtb_calculator), intent(inout) :: target
+   !> Sum of the electric fields in atomic units
+   real(wp), allocatable, intent(out) :: efield(:)
 
    class(container_type), allocatable :: cont
    integer :: ic
-   logical :: is_field
 
    if (.not.allocated(calc%interactions)) return
 
@@ -182,13 +232,11 @@ subroutine add_electric_fields(calc, target)
       if (.not.allocated(cont)) cycle
       select type(cont)
       type is(electric_field)
-         is_field = .true.
-      class default
-         is_field = .false.
+         if (.not.allocated(efield)) allocate(efield(3), source=0.0_wp)
+         efield(:) = efield + cont%efield
       end select
-      if (is_field) call target%push_back(cont)
    end do
-end subroutine add_electric_fields
+end subroutine get_electric_field
 
 
 subroutine shell_partition(mol, calc, wfn)

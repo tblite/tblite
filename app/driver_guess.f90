@@ -16,23 +16,17 @@
 
 !> Implementation of the driver entry points for the singlepoint runner
 module tblite_driver_guess
-   use, intrinsic :: iso_fortran_env, only : error_unit, input_unit
+   use, intrinsic :: iso_fortran_env, only : input_unit
    use mctc_env, only : error_type, fatal_error, wp
    use mctc_io, only : structure_type, read_structure, filetype
    use mctc_io_constants, only : codata
    use mctc_io_convert, only : aatoau, ctoau
-   use tblite_basis_type, only : basis_type
-   use tblite_ceh_ceh, only : new_ceh_calculator
-   use tblite_ceh_singlepoint, only : ceh_singlepoint
    use tblite_cli, only : guess_config
-   use tblite_container, only : container_type
    use tblite_context, only : context_type, context_terminal, escape
-   use tblite_external_field, only : electric_field
    use tblite_lapack_solver, only : lapack_solver
    use tblite_output_ascii, only : ascii_atomic_charges, ascii_dipole_moments, json_results
-   use tblite_wavefunction, only : wavefunction_type, new_wavefunction, &
-      & sad_guess, eeq_guess, eeqbc_guess, get_molecular_dipole_moment
-   use tblite_xtb_calculator, only : xtb_calculator
+   use tblite_wavefunction, only : sad_guess, eeq_guess, eeqbc_guess, ceh_guess, &
+      & get_molecular_dipole_moment
 
    implicit none
    private
@@ -60,10 +54,9 @@ contains
       integer :: unpaired, charge, unit
       real(wp) :: dpmom(3)
       type(context_type) :: ctx
-      type(xtb_calculator):: calc_ceh
-      type(wavefunction_type) :: wfn_ceh
       real(wp), allocatable :: qat(:)
       real(wp), allocatable :: dpat(:,:)
+      real(wp), allocatable :: efield(:)
 
       ctx%terminal = context_terminal(config%color)
       ctx%solver = lapack_solver(config%solver)
@@ -116,19 +109,7 @@ contains
 
       method = "ceh"
       if (allocated(config%method)) method = config%method
-      if (method == "ceh") then
-         call new_ceh_calculator(calc_ceh, mol, error)
-         if (allocated(error)) return
-         call new_wavefunction(wfn_ceh, mol%nat, calc_ceh%bas%nsh, calc_ceh%bas%nao, 1, config%etemp_guess * kt)
-      end if
-
-      if (allocated(config%efield) .and. config%method == "ceh") then
-         block
-            class(container_type), allocatable :: cont
-            cont = electric_field(config%efield*vatoau)
-            call calc_ceh%push_back(cont)
-         end block
-      end if
+      if (allocated(config%efield)) efield = config%efield * vatoau
 
       if (config%verbosity > 0) then
          select case(method)
@@ -144,7 +125,8 @@ contains
             call ctx%message("Bond Capacity electronegativity equilibration (EEQ) guess")
             call ctx%message("")
          case("ceh")
-            call ctx%message(calc_ceh%info(config%verbosity, " | "))
+            call ctx%message("Charge extended Hückel (CEH) guess")
+            call ctx%message("")
          end select
       end if
 
@@ -159,17 +141,8 @@ contains
       case("eeqbc")
          call eeqbc_guess(mol, qat, dpat, error)
       case("ceh")
-         call ceh_singlepoint(ctx, calc_ceh, mol, wfn_ceh, config%accuracy, config%verbosity)
-         if (ctx%failed()) then
-            call fatal(ctx, "CEH singlepoint calculation failed")
-            do while(ctx%failed())
-               call ctx%get_error(error)
-               write(error_unit, '("->", 1x, a)') error%message
-            end do
-            error stop
-         end if
-         qat = wfn_ceh%qat(:, 1)
-         dpat = wfn_ceh%dpat(:, :, 1)
+         call ceh_guess(ctx, mol, qat, dpat, config%accuracy, error, efield, &
+            & etemp=config%etemp_guess * kt, verbosity=config%verbosity)
       end select
       if (allocated(error)) return
 
@@ -213,18 +186,6 @@ contains
       & message)
    end subroutine warn
 
-
-   subroutine fatal(ctx, message)
-      type(context_type), intent(inout) :: ctx
-      character(len=*), intent(in) :: message
-
-      call ctx%message( &
-      & escape(ctx%terminal%bold) // "[" // &
-      & escape(ctx%terminal%bold_red) // "Fatal" // &
-      & escape(ctx%terminal%bold) // "]" // &
-      & escape(ctx%terminal%reset) // " " // &
-      & message)
-   end subroutine fatal
 
    !> Extract dirname from path
    function dirname(filename)
