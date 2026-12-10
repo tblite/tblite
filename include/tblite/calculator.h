@@ -185,6 +185,8 @@ tblite_set_calculator_temperature_annealing(tblite_context ctx,
 
 /// Set initial guess for creating new wavefunction objects
 ///
+/// An unknown guess is rejected with an error and the guess is not changed.
+///
 /// @param ctx: Context handle
 /// @param calc: Calculator instance
 /// @param guess: Guess for initializing the wavefunction

@@ -883,6 +883,16 @@ def test_unknown_attribute():
         calc.set("unknown", 1.0)
 
 
+def test_unknown_guess():
+    """Check that an unknown guess is rejected"""
+
+    numbers, positions = get_ala("xab")
+    calc = Calculator("GFN2-xTB", numbers, positions)
+
+    with raises(TBLiteRuntimeError, match="Unknown wavefunction guess"):
+        calc.set("guess", 7)
+
+
 def test_gfn1_logging():
     """Basic test for GFN1-xTB method"""
     numbers, positions = get_ala("xab")

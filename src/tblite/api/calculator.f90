@@ -393,7 +393,13 @@ subroutine set_calculator_guess_api(vctx, vcalc, guess) &
    end if
    call c_f_pointer(vcalc, calc)
 
-   calc%guess = guess
+   select case(guess)
+   case(tblite_guess_sad, tblite_guess_eeq, tblite_guess_eeqbc, tblite_guess_ceh)
+      calc%guess = guess
+   case default
+      call fatal_error(error, "Unknown wavefunction guess selected")
+      call ctx%ptr%set_error(error)
+   end select
 end subroutine set_calculator_guess_api
 
 
@@ -741,7 +747,7 @@ subroutine check_wavefunction(ctx, wfn, mol, calc, etemp, nspin, guess, accuracy
       call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, nspin, etemp)
 
       select case(guess)
-      case default
+      case(tblite_guess_sad)
          call sad_guess(mol, calc, wfn)
       case(tblite_guess_eeq)
          call eeq_guess(mol, calc, wfn, error)
@@ -773,6 +779,8 @@ subroutine check_wavefunction(ctx, wfn, mol, calc, etemp, nspin, guess, accuracy
             wfn%qat(:, 1) = wfn_ceh%qat(:, 1)
             call shell_partition(mol, calc, wfn)
          end block ceh
+      case default
+         call fatal_error(error, "Unknown wavefunction guess selected")
       end select
 
       ! Do not keep a wavefunction from a failed guess for the next call
