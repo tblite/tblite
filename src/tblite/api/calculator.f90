@@ -28,6 +28,7 @@ module tblite_api_calculator
    use tblite_api_structure, only : vp_structure
    use tblite_api_utils, only : f_c_character, c_f_character
    use tblite_api_version, only : namespace
+   use tblite_context_type, only : context_type
    use tblite_post_processing_list, only : post_processing_list, add_post_processing
    use tblite_post_processing_localization, only : new_orbital_localization, &
       & orbital_localization
@@ -35,8 +36,8 @@ module tblite_api_calculator
    use tblite_results, only : results_type
    use tblite_scf_mixer_input, only : anneal_input, scf_version
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction, &
-      & sad_guess, eeq_guess, eeqbc_guess, get_molecular_dipole_moment, &
-      & get_molecular_quadrupole_moment
+      & sad_guess, eeq_guess, eeqbc_guess, ceh_guess, &
+      & get_molecular_dipole_moment, get_molecular_quadrupole_moment
    use tblite_xtb_calculator, only : xtb_calculator, new_xtb_calculator, xtb_config
    use tblite_xtb_gfn1, only : new_gfn1_calculator
    use tblite_xtb_gfn2, only : new_gfn2_calculator
@@ -62,7 +63,8 @@ module tblite_api_calculator
       enumerator :: &
          tblite_guess_sad = 0_c_int, &
          tblite_guess_eeq = 1_c_int, &
-         tblite_guess_eeqbc = 2_c_int
+         tblite_guess_eeqbc = 2_c_int, &
+         tblite_guess_ceh = 3_c_int
    end enum
 
    enum, bind(c)
@@ -668,8 +670,13 @@ subroutine get_singlepoint_api(vctx, vmol, vcalc, vres) &
 
    call check_results(res%results)
 
-   call check_wavefunction(res%wfn, mol%ptr, calc%ptr, calc%etemp, &
-      & calc%nspin, calc%guess, error)
+   call check_wavefunction(ctx%ptr, res%wfn, mol%ptr, calc%ptr, calc%etemp, &
+      & calc%nspin, calc%guess, calc%accuracy, error)
+   if (allocated(error)) then
+      call ctx%ptr%set_error(error)
+      return
+   end if
+
    if (calc%post_proc%npp == 0) then
       f_char = "bond-orders"
       call add_post_processing(calc%post_proc, mol%ptr, f_char, error)
@@ -698,13 +705,15 @@ subroutine check_results(res)
    end if
 end subroutine check_results
 
-subroutine check_wavefunction(wfn, mol, calc, etemp, nspin, guess, error)
+subroutine check_wavefunction(ctx, wfn, mol, calc, etemp, nspin, guess, accuracy, error)
+   type(context_type), intent(inout) :: ctx
    type(wavefunction_type), allocatable, intent(inout) :: wfn
    type(structure_type), intent(in) :: mol
    type(xtb_calculator), intent(in) :: calc
    real(wp), intent(in) :: etemp
    integer, intent(in) :: nspin
    integer, intent(in) :: guess
+   real(wp), intent(in) :: accuracy
    type(error_type), intent(out), allocatable :: error
 
    if (allocated(wfn)) then
@@ -727,7 +736,12 @@ subroutine check_wavefunction(wfn, mol, calc, etemp, nspin, guess, error)
          call eeq_guess(mol, calc, wfn, error)
       case(tblite_guess_eeqbc)
          call eeqbc_guess(mol, calc, wfn, error)
+      case(tblite_guess_ceh)
+         call ceh_guess(ctx, mol, calc, wfn, accuracy, error)
       end select
+
+      ! Do not keep a wavefunction from a failed guess for the next call
+      if (allocated(error)) deallocate(wfn)
    end if
 end subroutine check_wavefunction
 

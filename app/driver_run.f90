@@ -22,8 +22,6 @@ module tblite_driver_run
    use mctc_io_constants, only : codata
    use mctc_io_convert, only : aatoau, ctoau
    use tblite_basis_type, only : basis_type
-   use tblite_ceh_ceh, only : new_ceh_calculator
-   use tblite_ceh_singlepoint, only : ceh_singlepoint
    use tblite_cli, only : run_config
    use tblite_container, only : container_type
    use tblite_context, only : context_type, context_terminal, escape
@@ -42,7 +40,7 @@ module tblite_driver_run
    use tblite_solvation, only : new_solvation, new_solvation_cds, new_solvation_shift, solvation_type
    use tblite_spin, only : spin_polarization, new_spin_polarization
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction, &
-      & sad_guess, eeq_guess, eeqbc_guess, shell_partition, &
+      & sad_guess, eeq_guess, eeqbc_guess, ceh_guess, &
       & load_wavefunction, save_wavefunction
    use tblite_xtb_calculator, only : xtb_calculator, new_xtb_calculator
    use tblite_xtb_gfn1, only : new_gfn1_calculator, export_gfn1_param
@@ -82,8 +80,7 @@ subroutine run_main(config, error)
    type(param_record) :: param
    type(context_type) :: ctx
    type(xtb_calculator) :: calc
-   type(xtb_calculator) :: calc_ceh
-   type(wavefunction_type) :: wfn, wfn_ceh, wfn_loc
+   type(wavefunction_type) :: wfn, wfn_loc
    type(results_type) :: results
    integer :: imo
    class(post_processing_list), allocatable :: post_proc
@@ -190,25 +187,12 @@ subroutine run_main(config, error)
       call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, nspin, config%etemp * kt)
    end if
 
-   if (use_guess .and. config%guess == "ceh") then
-      call new_ceh_calculator(calc_ceh, mol, error)
-      if (allocated(error)) return
-      call new_wavefunction(wfn_ceh, mol%nat, calc_ceh%bas%nsh, calc_ceh%bas%nao, 1, config%etemp_guess * kt)
-   end if
-
    if (allocated(config%efield)) then
       block
          class(container_type), allocatable :: cont
          cont = electric_field(config%efield*vatoau)
          call calc%push_back(cont)
       end block
-      if (use_guess .and. config%guess == "ceh") then
-         block
-         class(container_type), allocatable :: cont
-         cont = electric_field(config%efield*vatoau)
-         call calc_ceh%push_back(cont)
-         end block
-      end if
    end if
 
    if (use_guess) then
@@ -222,18 +206,8 @@ subroutine run_main(config, error)
       case("eeqbc")
          call eeqbc_guess(mol, calc, wfn, error)
       case("ceh")
-         call calc_ceh%set_partition(ctx%partition)
-         call ceh_singlepoint(ctx, calc_ceh, mol, wfn_ceh, config%accuracy, verbosity)
-         if (ctx%failed()) then
-            call fatal(ctx, "CEH singlepoint calculation failed")
-            do while(ctx%failed())
-               call ctx%get_error(error)
-               write(error_unit, '("->", 1x, a)') error%message
-            end do
-            error stop
-         end if
-         wfn%qat(:, 1) = wfn_ceh%qat(:, 1)
-         call shell_partition(mol, calc, wfn)
+         call ceh_guess(ctx, mol, calc, wfn, config%accuracy, error, &
+            & etemp=config%etemp_guess * kt, verbosity=verbosity)
       end select
    end if
    if (allocated(error)) return

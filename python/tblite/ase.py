@@ -119,7 +119,7 @@ class TBLite(ase.calculators.calculator.Calculator):
      max_iterations           250               Iterations for self-consistent evaluation
      mixer                    "broyden"         Self-consistent mixer
      mixer_memory             0                 Number of mixer history vectors (0 uses max_iterations)
-     initial_guess            "sad"             Initial guess for wavefunction (sad, eeq, or eeqbc)
+     initial_guess            "sad"             Initial guess for wavefunction (sad, eeq, eeqbc, or ceh)
      mixer_damping            0.4               Damping parameter for self-consistent mixer
      annealing                None              Initial temperature or (initial, hold, cycles)
      electric_field           None              Uniform electric field vector (in V/A)
@@ -289,7 +289,7 @@ class TBLite(ase.calculators.calculator.Calculator):
 
             if "initial_guess" in changed_parameters:
                 self._xtb.set(
-                    "guess", {"sad": 0, "eeq": 1, "eeqbc": 2}[self.parameters.guess]
+                    "guess", {"sad": 0, "eeq": 1, "eeqbc": 2, "ceh": 3}[self.parameters.guess]
                 )
 
             if "mixer_damping" in changed_parameters:
@@ -443,7 +443,7 @@ def _create_api_calculator(
         calc.set("max-iter", parameters.max_iterations)
         calc.set("mixer", parameters.mixer)
         calc.set("mixer-memory", parameters.mixer_memory)
-        calc.set("guess", {"sad": 0, "eeq": 1, "eeqbc": 2}[parameters.guess])
+        calc.set("guess", {"sad": 0, "eeq": 1, "eeqbc": 2, "ceh": 3}[parameters.guess])
         calc.set("mixer-damping", parameters.mixer_damping)
         if parameters.annealing is not None:
             calc.set("annealing", parameters.annealing)

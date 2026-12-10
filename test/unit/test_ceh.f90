@@ -33,8 +33,10 @@ module test_ceh
    use tblite_context_type, only : context_type
    use tblite_cutoff, only : get_lattice_points
    use tblite_external_field, only : electric_field
+   use tblite_wavefunction_guess, only : ceh_guess
    use tblite_wavefunction_type, only : wavefunction_type, new_wavefunction
    use tblite_xtb_calculator, only : xtb_calculator
+   use tblite_xtb_gfn2, only : new_gfn2_calculator
    use tblite_xtb_h0, only : tb_hamiltonian, new_hamiltonian, get_hamiltonian, &
       & get_selfenergy
    implicit none
@@ -76,6 +78,7 @@ subroutine collect_ceh(testsuite)
       new_unittest("q-mol-mb03", test_q_mb03), &
       new_unittest("q-mol-mb04", test_q_mb04), &
       new_unittest("q-chrgd-efield-mol", test_q_ef_chrg_mb01), &
+      new_unittest("guess-efield-mol", test_guess_ef_chrg_mb01), &
       new_unittest("d-mol", test_d_mb01), &
       new_unittest("d-field-mol", test_d_field_mb04), &
       new_unittest("d-field-change-mol", test_d_hcn) &
@@ -981,6 +984,62 @@ subroutine test_q_ef_chrg_mb01(error)
    end do
 
 end subroutine test_q_ef_chrg_mb01
+
+
+!> The CEH guess for an xTB calculator includes the sum of its electric fields
+subroutine test_guess_ef_chrg_mb01(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(context_type) :: ctx
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+   type(wavefunction_type) :: wfn
+   class(container_type), allocatable :: cont
+   real(wp), parameter :: accuracy = 1e-8_wp
+   ! same reference as for the CEH calculation in a field of 0.2 along z
+   real(wp), parameter :: ref(16) = reshape([ &
+      &-5.42237346896788_wp, -0.77304500586496_wp,   2.5895850175165_wp, &
+      &-0.92233780581096_wp,  6.99267602990832_wp,   0.4742366118103_wp, &
+      &-0.11849846722517_wp,  4.22307140408149_wp,   1.5873873640455_wp, &
+      & 0.31672778030780_wp,  0.99906183347402_wp, -10.5405405662106_wp, &
+      &-3.80217066006454_wp,  1.92138378495190_wp,   3.8481284909192_wp, &
+      & 0.62670765712891_wp], shape(ref))
+
+   integer :: iat
+
+   call get_structure(mol, "MB16-43", "01")
+   mol%charge = 2.0_wp
+   call new_gfn2_calculator(calc, mol, error)
+   if (allocated(error)) return
+
+   cont = electric_field([0.0_wp, 0.0_wp, 0.05_wp])
+   call calc%push_back(cont)
+   cont = electric_field([0.0_wp, 0.0_wp, 0.15_wp])
+   call calc%push_back(cont)
+
+   call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
+   ctx%verbosity = 0
+   call ceh_guess(ctx, mol, calc, wfn, accuracy, error)
+   if (allocated(error)) return
+
+   do iat = 1, mol%nat
+      call check(error, wfn%qat(iat, 1), ref(iat), thr=5e-6_wp, &
+         & message="Guess charge does not match reference")
+      if (allocated(error)) return
+
+      associate(ii => calc%bas%ish_at(iat), nsh => calc%bas%nsh_at(iat))
+         call check(error, sum(wfn%qsh(ii+1:ii+nsh, 1)), wfn%qat(iat, 1), thr=thr, &
+            & message="Shell charges do not add up to the atomic charge")
+      end associate
+      if (allocated(error)) return
+   end do
+
+   call check(error, calc%interactions%get_size(), 2, &
+      & message="Guess modified the interactions of the calculator")
+
+end subroutine test_guess_ef_chrg_mb01
 
 subroutine test_d_mb01(error)
 
