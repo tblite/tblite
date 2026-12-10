@@ -2015,6 +2015,69 @@ done:
     return stat;
 }
 
+int test_invalid_guess(void)
+{
+    printf("Start test: invalid guess\n");
+    tblite_error error = NULL;
+    tblite_context ctx = NULL;
+    tblite_structure mol = NULL;
+    tblite_calculator calc = NULL;
+
+    error = tblite_new_error();
+    ctx = tblite_new_context();
+
+    mol = get_structure_1(error);
+    if (tblite_check(error))
+        goto err;
+
+    calc = tblite_new_gfn2_calculator(ctx, mol, NULL);
+    if (!calc)
+        goto err;
+
+    tblite_set_calculator_guess(ctx, calc, (tblite_guess)7);
+    if (!tblite_check(ctx))
+        goto unexpected;
+
+    show(ctx);
+
+    tblite_set_calculator_guess(ctx, calc, TBLITE_GUESS_CEH);
+    if (tblite_check(ctx))
+        goto err;
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 0;
+
+unexpected:
+    printf("[Fatal] Unexpected pass for invalid guess\n");
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 1;
+
+err:
+    if (tblite_check(error)) {
+        char message[512];
+        tblite_get_error(error, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    if (tblite_check(ctx)) {
+        char message[512];
+        tblite_get_context_error(ctx, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 1;
+}
+
 int test_gfn2_ceh_guess(void)
 {
     printf("Start test: GFN2-xTB (CEH guess)\n");
@@ -4544,6 +4607,7 @@ int main(void)
     stat += test_gfn1_co2();
     stat += test_gfn2_convergence();
     stat += test_gfn2_ceh_guess();
+    stat += test_invalid_guess();
     stat += test_spgfn1();
     stat += test_calc_restart();
     stat += test_callback();
