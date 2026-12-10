@@ -173,20 +173,7 @@ contains
       & message)
    end subroutine info
 
-
-   subroutine warn(ctx, message)
-      type(context_type), intent(inout) :: ctx
-      character(len=*), intent(in) :: message
-
-      call ctx%message( &
-      & escape(ctx%terminal%bold) // "[" // &
-      & escape(ctx%terminal%bold_yellow) // "Warn" // &
-      & escape(ctx%terminal%bold) // "]" // &
-      & escape(ctx%terminal%reset) // " " // &
-      & message)
-   end subroutine warn
-
-
+   
    !> Extract dirname from path
    function dirname(filename)
       character(len=*), intent(in) :: filename
