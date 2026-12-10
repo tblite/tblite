@@ -341,7 +341,7 @@ subroutine push_back(self, cont)
 end subroutine push_back
 
 
-!> Add a container
+!> Remove a container, an empty list returns no container
 subroutine pop(self, cont, idx)
    !> Instance of the container list
    class(container_list), intent(inout) :: self
@@ -352,13 +352,13 @@ subroutine pop(self, cont, idx)
 
    integer :: ic, pos
 
+   if (self%nc <= 0) return
+
    if (present(idx)) then
       pos = max(1, min(self%nc, idx))
    else
       pos = self%nc
    end if
-
-   if (pos <= 0) return
 
    call move_alloc(self%list(pos)%raw, cont)
 

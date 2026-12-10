@@ -700,7 +700,7 @@ subroutine set_partition(self, partition)
 end subroutine set_partition
 
 
-!> Add a container
+!> Remove a container
 subroutine pop(self, cont, idx)
    !> Instance of the tight-binding calculator
    class(xtb_calculator), intent(inout) :: self
