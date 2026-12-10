@@ -109,13 +109,6 @@ subroutine eeqbc_guess_qsh(mol, calc, wfn, error)
    call shell_partition(mol, calc, wfn)
 end subroutine eeqbc_guess_qsh
 
-!> Use the charges of the CEH model as guess for the wavefunction.
-!>
-!> The CEH calculation sees only the electric fields among the interactions of
-!> the calculator: their potential does not depend on the density and enters
-!> the single diagonalization of CEH completely. Interactions acting on the
-!> density, like spin polarization or solvation, vanish without a density and
-!> are not passed on, neither is the external embedding.
 subroutine ceh_guess(ctx, mol, calc, wfn, accuracy, error, etemp, verbosity)
 
    !> Calculation context
