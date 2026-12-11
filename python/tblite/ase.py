@@ -91,6 +91,8 @@ except ModuleNotFoundError as e:
 
 from typing import Any, Dict, List, Optional
 
+import numpy as np
+
 from .interface import Calculator
 
 
@@ -451,7 +453,7 @@ def _create_api_calculator(
         if parameters.electric_field is not None:
             calc.add(
                 "electric-field",
-                parameters.electric_field * Bohr / Hartree,
+                np.asarray(parameters.electric_field) * Bohr / Hartree,
             )
         if parameters.spin_polarization is not None:
             calc.add("spin-polarization", parameters.spin_polarization)
