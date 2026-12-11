@@ -64,7 +64,8 @@ subroutine collect_xtb_external(testsuite)
       new_unittest("gfn1-empty", test_g_mb05), &
       new_unittest("gfn2-empty", test_g_mb06), &
       new_unittest("gfn1-efield-numgrad-il144b", test_g_efield_il144b), &
-      new_unittest("gfn2-efield-numgrad-mb08", test_g_efield_mb08) &
+      new_unittest("gfn2-efield-numgrad-mb08", test_g_efield_mb08), &
+      new_unittest("pop-empty", test_pop_empty) &
       ]
 
 end subroutine collect_xtb_external
@@ -466,5 +467,46 @@ subroutine test_g_efield_mb08(error)
    call test_numgrad(mol, calc, error)
 
 end subroutine test_g_efield_mb08
+
+
+!> Removing a container from an empty list returns no container and keeps the
+!> list usable
+subroutine test_pop_empty(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(xtb_calculator) :: calc
+   class(container_type), allocatable :: cont
+
+   cont = empty_interaction(label="first")
+   call calc%push_back(cont)
+
+   call calc%pop(cont)
+   call check(error, allocated(cont), "Container was not returned")
+   if (allocated(error)) return
+
+   call calc%pop(cont)
+   call check(error, .not.allocated(cont), "Empty list returned a container")
+   if (allocated(error)) return
+
+   call calc%pop(cont, 1)
+   call check(error, .not.allocated(cont), "Empty list returned a container by index")
+   if (allocated(error)) return
+
+   cont = empty_interaction(label="second")
+   call calc%push_back(cont)
+
+   call calc%pop(cont, 1)
+   call check(error, allocated(cont), "Container was not returned after refill")
+   if (allocated(error)) return
+
+   call check(error, cont%label, "second")
+   if (allocated(error)) return
+
+   call calc%pop(cont)
+   call check(error, .not.allocated(cont), "Refilled list was not empty")
+
+end subroutine test_pop_empty
 
 end module test_xtb_external
