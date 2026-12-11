@@ -289,7 +289,8 @@ class TBLite(ase.calculators.calculator.Calculator):
 
             if "initial_guess" in changed_parameters:
                 self._xtb.set(
-                    "guess", {"sad": 0, "eeq": 1, "eeqbc": 2, "ceh": 3}[self.parameters.guess]
+                    "guess",
+                    {"sad": 0, "eeq": 1, "eeqbc": 2, "ceh": 3}[self.parameters.guess],
                 )
 
             if "mixer_damping" in changed_parameters:

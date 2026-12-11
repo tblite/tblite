@@ -173,7 +173,7 @@ contains
       & message)
    end subroutine info
 
-   
+
    !> Extract dirname from path
    function dirname(filename)
       character(len=*), intent(in) :: filename
