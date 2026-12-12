@@ -77,7 +77,8 @@ With Ewald parameter :math:`\alpha=\sqrt{\pi}K`, the Coulomb lattice sum is
    +\frac{4\pi}{V}\sum_{\mathbf G\ne0}
    \frac{\exp[-G^2/(4\alpha^2)]}{G^2}
    \cos(\mathbf G\cdot\mathbf R) \\
-   &-\delta_{\mathbf R,0}\frac{2\alpha}{\sqrt\pi},
+   &-\frac{\pi}{V\alpha^2}
+   -\delta_{\mathbf R,0}\frac{2\alpha}{\sqrt\pi},
    \end{split}
 
 and the cubic lattice sum is
@@ -102,6 +103,7 @@ and the cubic lattice sum is
    \end{split}
 
 Here :math:`V` is the unit-cell volume, :math:`\mathbf G` is a reciprocal lattice vector, :math:`E_1(x)=\Gamma(0,x)` is the exponential integral, and :math:`\psi` is the digamma function.
+The uniform neutralizing background in :math:`S_1` contributes :math:`-\pi Q^2/(2V\alpha^2)` to the energy of a cell with net charge :math:`Q`.
 The third line of :math:`S_3` contains the :math:`\mathbf G=0` contribution; it is required to make the result independent of :math:`\alpha`.
 The final terms in :math:`S_1` and :math:`S_3` remove the Gaussian self-interaction.
 
