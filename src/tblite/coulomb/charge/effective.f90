@@ -470,7 +470,7 @@ subroutine get_amat_ko_ewald_3d(rij, alpha, vol, dtrans, ewald, distances, &
       tmp = tmp + ewald%weight(itr)*phase
       s3 = s3 + ewald%weight3(itr)*phase
    end do
-   s1 = s1 + tmp
+   s1 = s1 + tmp - pi/(vol*alpha**2)
    k = alpha/sqrtpi
    s3 = s3 + 4.0_wp*pi/vol*(log(k) + s3_constant)
    if (onsite) s3 = s3 - 4.0_wp*pi/3.0_wp*k**3
@@ -950,7 +950,7 @@ subroutine get_damat_ko_ewald_3d(rij, alpha, vol, dtrans, ewald, distances, &
       ds3 = ds3 + cosk*ewald%strain3(:, :, itr)
    end do
    dg1 = dg1 + dgtmp
-   ds1 = ds1 + dstmp
+   ds1 = ds1 + dstmp + pi/(vol*alpha**2)*unity
    k0 = 4.0_wp*pi/vol*(log(alpha/sqrtpi) + s3_constant)
    ds3 = ds3 - k0*unity
 end subroutine get_damat_ko_ewald_3d

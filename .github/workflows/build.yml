@@ -233,7 +233,9 @@ jobs:
          --suite tblite
          -t 10
       env:
-        OMP_NUM_THREADS: ${{ matrix.build-type == 'coverage' && '1' || '1,2,1' }}
+        OMP_NUM_THREADS: >-
+          ${{ matrix.build-type == 'coverage' && '1' ||
+              runner.os == 'macOS' && '2,1' || '1,2,1' }}
         OMP_THREAD_LIMIT: ${{ matrix.build-type == 'coverage' && '1' || '' }}
 
     - name: Run benchmarks
@@ -257,7 +259,7 @@ jobs:
          ctest --output-on-failure --parallel 2 -R '^tblite/'
       working-directory: ${{ env.BUILD_DIR }}
       env:
-        OMP_NUM_THREADS: 1,2,1
+        OMP_NUM_THREADS: ${{ runner.os == 'macOS' && '2,1' || '1,2,1' }}
 
     - name: Create coverage report
       if: ${{ matrix.toolchain.build == 'meson' && matrix.build-type == 'coverage' }}

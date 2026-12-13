@@ -80,6 +80,7 @@ subroutine collect_coulomb_charge(testsuite)
       new_unittest("energy-atom-pbc-e2", test_e_effective_oxacb), &
       new_unittest("energy-atom-sc-e2", test_e_effective_oxacb_sc), &
       new_unittest("energy-atom-pbc-e2-alpha", test_e_effective_alpha), &
+      new_unittest("charged-shell-pbc-e1-alpha", test_charged_effective_alpha), &
       new_unittest("energy-atom-pbc-g1", test_e_gamma_urea), &
       ! new_unittest("energy-atom-sc-g1", test_e_gamma_urea_sc), &
       new_unittest("energy-atom-g1", test_e_effective_m10), &
@@ -1163,6 +1164,54 @@ subroutine test_e_effective_alpha(error)
 
    call check(error, sum(energy2), sum(energy1), thr=1.0e-8_wp)
 end subroutine test_e_effective_alpha
+
+
+!> A net charge makes the uniform background visible in the Ewald sum.
+subroutine test_charged_effective_alpha(error)
+   type(error_type), allocatable, intent(out) :: error
+   type(structure_type) :: mol
+   type(container_cache) :: cache
+   class(coulomb_charge_type), allocatable :: coulomb
+   type(wavefunction_type) :: wfn
+   type(potential_type) :: pot(2)
+   real(wp), parameter :: alpha(2) = [0.25_wp, 0.35_wp]
+   real(wp), parameter :: tol = 1.0e-10_wp
+   real(wp), parameter :: lattice(3, 3) = reshape([&
+      & 20, 0, 0, 0, 20, 0, 0, 0, 20], [3, 3])
+   real(wp) :: energy(2, 2), gradient(3, 2), sigma(3, 3, 2)
+   integer :: i
+
+   call new(mol, [8, 1], reshape([0.0_wp, 0.0_wp, 0.0_wp, 1.8_wp, 0.0_wp, 0.0_wp], [3, 2]), &
+      & charge=-1.0_wp, lattice=lattice)
+   call make_coulomb_e1(coulomb, mol, .true.)
+   wfn%qat = reshape([-1.25_wp, 0.25_wp], [2, 1])
+   wfn%qsh = reshape([-0.5_wp, -0.75_wp, 0.2_wp, 0.05_wp], [4, 1])
+   call coulomb%update(mol, cache)
+
+   energy = 0.0_wp
+   sigma = 0.0_wp
+   do i = 1, size(alpha)
+      select type(ptr => cache%raw)
+      type is(coulomb_cache)
+         ptr%alpha = alpha(i)
+      class default
+         call test_failed(error, "Expected a Coulomb cache")
+         return
+      end select
+      call coulomb%update(mol, cache)
+      call coulomb%get_energy(mol, cache, wfn, energy(:, i))
+      allocate(pot(i)%vsh(size(wfn%qsh, 1), 1), source=0.0_wp)
+      call coulomb%get_potential(mol, cache, wfn, pot(i))
+      gradient = 0.0_wp
+      call coulomb%get_gradient(mol, cache, wfn, gradient, sigma(:, :, i))
+   end do
+
+   call check(error, abs(sum(energy(:, 1)) - sum(energy(:, 2))) < tol, "Energy depends on alpha")
+   if (allocated(error)) return
+   call check(error, all(abs(pot(1)%vsh - pot(2)%vsh) < tol), "Shell potential depends on alpha")
+   if (allocated(error)) return
+   call check(error, all(abs(sigma(:, :, 1) - sigma(:, :, 2)) < tol), "Strain derivative depends on alpha")
+end subroutine test_charged_effective_alpha
 
 
 subroutine test_e_gamma_urea(error)
