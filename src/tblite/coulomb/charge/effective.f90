@@ -432,7 +432,7 @@ subroutine get_amat_dir_3d(rij, alp, trans, amat)
 
    do itr = 1, size(trans, 2)
       vec(:) = rij + trans(:, itr)
-      r1 = norm2(vec)
+      r1 = sqrt(dot_product(vec, vec))
       if (r1 < eps) cycle
       amat = amat + erfc(alp*r1)/r1
    end do
@@ -733,7 +733,7 @@ subroutine get_damat_dir_3d(rij, alp, trans, dg, ds)
    !> Derivative with respect to strain deformations
    real(wp), intent(out) :: ds(3, 3)
 
-   integer :: itr
+   integer :: itr, k
    real(wp) :: vec(3), r1, r2, dtmp, alp2
 
    dg(:) = 0.0_wp
@@ -743,12 +743,14 @@ subroutine get_damat_dir_3d(rij, alp, trans, dg, ds)
 
    do itr = 1, size(trans, 2)
       vec(:) = rij + trans(:, itr)
-      r1 = norm2(vec)
+      r2 = dot_product(vec, vec)
+      r1 = sqrt(r2)
       if (r1 < eps) cycle
-      r2 = r1*r1
       dtmp = -erfc(alp*r1)/(r2*r1) - 2*alp*exp(-r2*alp2)/(sqrtpi*r2)
       dg(:) = dg + dtmp * vec
-      ds = ds + dtmp*outerprod(vec, vec)
+      do k = 1, 3
+         ds(:, k) = ds(:, k) + dtmp*(vec*vec(k))
+      end do
    end do
 
 end subroutine get_damat_dir_3d
