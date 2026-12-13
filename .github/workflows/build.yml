@@ -67,7 +67,7 @@ jobs:
 
           - os: macos-15-intel
             build-type: debug
-            toolchain: {compiler: gcc, version: '12', build: meson}
+            toolchain: {compiler: gcc, version: '14', build: meson}
 
           # - os: windows-latest
           #   build: meson
@@ -90,14 +90,17 @@ jobs:
       with:
         python-version: ${{ env.PYTHON_V }}
 
-    - name: Install LAPACK (macOS)
+    - name: Setup MacPorts
+      if: ${{ contains(matrix.os, 'macos') && matrix.toolchain.compiler == 'gcc' }}
+      uses: melusina-org/setup-macports@v1
+
+    - name: Install GCC compiler and LAPACK (macOS)
       if: ${{ contains(matrix.os, 'macos') && matrix.toolchain.compiler == 'gcc' }}
       run: |
-        brew install openblas
-        echo "PKG_CONFIG_PATH=$(brew --prefix openblas)/lib/pkgconfig" >> $GITHUB_ENV
-        echo "LDFLAGS=-L$(brew --prefix openblas)/lib" >> $GITHUB_ENV
-        echo "CPPFLAGS=-I$(brew --prefix openblas)/include" >> $GITHUB_ENV
-
+        port -b install OpenBLAS gcc${{ matrix.toolchain.version }}
+        echo "PKG_CONFIG_PATH=/opt/local/lib/pkgconfig" >> "$GITHUB_ENV"
+        echo "LDFLAGS=-L/opt/local/lib" >> "$GITHUB_ENV"
+        echo "CPPFLAGS=-I/opt/local/include/openblas" >> "$GITHUB_ENV"
 
     - name: Install LAPACK (Linux)
       if: ${{ contains(matrix.os, 'ubuntu') && matrix.toolchain.compiler == 'gcc'}}
@@ -126,8 +129,8 @@ jobs:
         path: /opt/intel/oneapi
         key: install-${{ matrix.toolchain.compiler }}-${{ matrix.toolchain.version }}-${{ matrix.toolchain.mkl_version }}-${{ matrix.os }}
 
-    - name: Install GCC Compiler
-      if: ${{ contains(matrix.toolchain.compiler, 'gcc') }}
+    - name: Install GCC Compiler (Linux)
+      if: ${{ contains(matrix.os, 'ubuntu') && contains(matrix.toolchain.compiler, 'gcc') }}
       uses: fortran-lang/setup-fortran@v1
       with:
         compiler: ${{ matrix.toolchain.compiler }}
@@ -153,10 +156,10 @@ jobs:
 
     - name: Setup environment for Fortran and C compilers
       run: |
-        if [ "${{ matrix.toolchain.compiler }}" = "gcc" ] && [ "${{ matrix.os }}" = "macos-latest" ]; then
-          FC="gfortran-${{ matrix.toolchain.version }}"
-          CC="gcc-${{ matrix.toolchain.version }}"
-          CXX="g++-${{ matrix.toolchain.version }}"
+        if [ "${{ matrix.toolchain.compiler }}" = "gcc" ] && [ "${{ runner.os }}" = "macOS" ]; then
+          FC="/opt/local/bin/gfortran-mp-${{ matrix.toolchain.version }}"
+          CC="/opt/local/bin/gcc-mp-${{ matrix.toolchain.version }}"
+          CXX="/opt/local/bin/g++-mp-${{ matrix.toolchain.version }}"
         elif [ "${{ matrix.toolchain.compiler }}" = "gcc" ]; then
           FC="gfortran"
           CC="gcc"
@@ -354,13 +357,21 @@ jobs:
       with:
         python-version: ${{ matrix.python_v }}
 
-    - name: Link LAPACK (macOS)
-      if: ${{ contains(matrix.os, 'macos')}}
+    - name: Setup MacPorts
+      if: ${{ runner.os == 'macOS' }}
+      uses: melusina-org/setup-macports@v1
+
+    - name: Install GCC and LAPACK (macOS)
+      if: ${{ runner.os == 'macOS' }}
       run: |
-        brew install openblas
-        echo "PKG_CONFIG_PATH=$(brew --prefix openblas)/lib/pkgconfig" >> $GITHUB_ENV
-        echo "LDFLAGS=-L$(brew --prefix openblas)/lib" >> $GITHUB_ENV
-        echo "CPPFLAGS=-I$(brew --prefix openblas)/include" >> $GITHUB_ENV
+        port -b install OpenBLAS gcc${{ matrix.gcc_v }}
+        echo "FC=/opt/local/bin/gfortran-mp-${{ matrix.gcc_v }}" >> "$GITHUB_ENV"
+        echo "CC=/opt/local/bin/gcc-mp-${{ matrix.gcc_v }}" >> "$GITHUB_ENV"
+        echo "CXX=/opt/local/bin/g++-mp-${{ matrix.gcc_v }}" >> "$GITHUB_ENV"
+        echo "PKG_CONFIG_PATH=/opt/local/lib/pkgconfig" >> "$GITHUB_ENV"
+        echo "LDFLAGS=-L/opt/local/lib" >> "$GITHUB_ENV"
+        echo "CPPFLAGS=-I/opt/local/include/openblas" >> "$GITHUB_ENV"
+        echo "CMAKE_PREFIX_PATH=/opt/local" >> "$GITHUB_ENV"
 
     - name: Install LAPACK (Linux)
       if: ${{ contains(matrix.os, 'ubuntu') }}
@@ -368,7 +379,8 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y libblas-dev liblapack-dev
 
-    - name: Install GCC Compiler
+    - name: Install GCC Compiler (Linux)
+      if: ${{ runner.os != 'macOS' }}
       uses: fortran-lang/setup-fortran@v1
       with:
         compiler: gcc
