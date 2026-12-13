@@ -89,7 +89,6 @@ jobs:
         os:
           - ubuntu-latest
           - macos-15
-          - macos-15-intel
           # windows-latest
 
     defaults:
@@ -252,12 +251,6 @@ jobs:
       uses: actions/download-artifact@v8
       with:
         name: tblite-python-macos-15
-        path: dist/
-
-    - name: Download osx/x86_64 wheels
-      uses: actions/download-artifact@v8
-      with:
-        name: tblite-python-macos-15-intel
         path: dist/
 
     - name: Publish distribution to PyPI
