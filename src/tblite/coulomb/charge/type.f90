@@ -199,7 +199,7 @@ subroutine contract_local(self, pairs, amat, charges, values)
    integer :: iat, jat, ipair, ii, jj, ish, jsh
    real(wp) :: local_values(size(amat, 1))
 
-   !$omp parallel do schedule(runtime) default(none) &
+   !$omp parallel do schedule(dynamic) default(none) &
    !$omp shared(self, pairs, amat, charges, values) &
    !$omp private(iat, jat, ipair, ii, jj, ish, jsh, local_values)
    do iat = 1, size(self%nshell)
@@ -250,7 +250,7 @@ subroutine get_coulomb_derivs(self, mol, cache, qvec, dqdr, dqdL, dvdr, dvdL)
    !$omp parallel default(none) shared(dvdr, dvdL, self, mol, cache, qvec) &
    !$omp private(iat, jat, ii, jj, ish, jsh, dG, dS, dvdL_local)
    allocate(dvdL_local(size(dvdL, 1), size(dvdL, 2), size(dvdL, 3)), source=0.0_wp)
-   !$omp do schedule(runtime)
+   !$omp do schedule(dynamic)
    do iat = 1, mol%nat
       ii = self%offset(iat)
       do jat = 1, iat-1
@@ -378,7 +378,7 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    !$omp private(gradient_local, sigma_local)
    allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
    allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
-   !$omp do schedule(runtime)
+   !$omp do schedule(dynamic)
    do iat = 1, mol%nat
       ii = self%offset(iat)
       do jat = 1, iat-1

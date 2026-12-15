@@ -137,7 +137,7 @@ subroutine get_amat_0d(mol, nshell, hubbard, amat, pairs)
    integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh
    real(wp) :: vec(3), r1, gam, tmp
 
-   !$omp parallel do default(none) schedule(runtime) &
+   !$omp parallel do default(none) schedule(dynamic) &
    !$omp shared(amat, mol, nshell, hubbard, pairs) &
    !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, gam, vec, r1, tmp)
    do iat = 1, mol%nat
@@ -186,7 +186,7 @@ subroutine get_amat_3d(mol, nshell, hubbard, wsc, alpha, ewald, amat, pairs)
    real(wp) :: vec(3), ui, uj, dtmp, rtmp, aval
    real(wp) :: weight(size(wsc%tridx, 1))
 
-   !$omp parallel do default(none) schedule(runtime) shared(amat) &
+   !$omp parallel do default(none) schedule(dynamic) shared(amat) &
    !$omp shared(mol, nshell, hubbard, wsc, ewald, alpha, pairs) &
    !$omp private(iat, izp, jat, jzp, ipair, jpair, ish, jsh, ui, uj, weight, vec, dtmp, rtmp, aval)
    do iat = 1, mol%nat

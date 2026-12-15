@@ -215,7 +215,7 @@ subroutine get_amat_0d(mol, nshell, hubbard, gexp, amat, pairs)
    real(wp) :: vec(3), r1, r1g, gam, tmp
 
    ! Cyclic rows balance the triangular pair loop without changing MPI ownership.
-   !$omp parallel do default(none) schedule(static, 1) &
+   !$omp parallel do default(none) schedule(dynamic) &
    !$omp shared(amat, mol, nshell, hubbard, gexp, pairs) &
    !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, gam, vec, r1, r1g, tmp)
    do iat = 1, mol%nat
@@ -273,7 +273,7 @@ subroutine get_amat_3d(mol, nshell, hubbard, gexp, wsc, alpha, ewald, amat, pair
       return
    end if
 
-   !$omp parallel do default(none) schedule(static, 1) shared(amat) &
+   !$omp parallel do default(none) schedule(dynamic) shared(amat) &
    !$omp shared(mol, nshell, hubbard, gexp, wsc, ewald, alpha, pairs) &
    !$omp private(iat, izp, jat, jzp, ipair, jpair, ish, jsh, gam, weight, vec, dtmp, rtmp, stmp, aval)
    do iat = 1, mol%nat
@@ -334,7 +334,7 @@ subroutine get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
    !$omp shared(mol, nshell, hubbard, alpha, ewald, pairs) &
    !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, itr, gam, gam2, vec, rij) &
    !$omp private(r1, r2, g1, invr3, val, s1, s3, sr)
-   !$omp do schedule(static, 1)
+   !$omp do schedule(dynamic)
    do iat = 1, mol%nat
       izp = mol%id(iat)
       do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
