@@ -542,6 +542,22 @@ def get_gradient(res) -> np.ndarray:
     return _gradient
 
 
+def get_number_of_point_charges(res) -> int:
+    """Retrieve number of external point charges from result container"""
+    _npc = ffi.new("int *")
+    error_check(lib.tblite_get_result_number_of_point_charges)(res, _npc)
+    return _npc[0]
+
+
+def get_point_charge_gradient(res) -> np.ndarray:
+    """Retrieve gradient w.r.t. the point charge positions from result container"""
+    _gradient = np.zeros((get_number_of_point_charges(res), 3))
+    error_check(lib.tblite_get_result_point_charge_gradient)(
+        res, ffi.cast("double*", _gradient.ctypes.data)
+    )
+    return _gradient
+
+
 def get_virial(res) -> np.ndarray:
     """Retrieve virial from result container"""
     _virial = np.zeros((3, 3))
@@ -968,6 +984,30 @@ def new_ddx_solvation(
 
     return error_check(lib.tblite_new_ddx_solvation_epsilon)(
         mol, float(solvent_or_epsilon), _ddx_model_enum[model]
+    )
+
+
+@context_check
+def new_point_charges(ctx, mol, calc, charges, positions, hardness):
+    """Create new tblite external point charge object"""
+    charges = np.ascontiguousarray(charges, dtype="float")
+    positions = np.ascontiguousarray(positions, dtype="float")
+    if charges.ndim != 1:
+        raise TBLiteValueError("Expected one-dimensional array of point charges")
+    if positions.shape != (*charges.shape, 3):
+        raise TBLiteValueError("Expected tuple of three-dimensional coordinates")
+    hardness = np.ascontiguousarray(
+        np.broadcast_to(np.asarray(hardness, dtype="float"), charges.shape)
+    )
+
+    return lib.tblite_new_point_charges(
+        ctx,
+        mol,
+        calc,
+        charges.size,
+        ffi.cast("double*", charges.ctypes.data),
+        ffi.cast("double*", positions.ctypes.data),
+        ffi.cast("double*", hardness.ctypes.data),
     )
 
 

@@ -19,7 +19,8 @@
 
 !> API export for managing interaction containers
 module tblite_api_container
-   use, intrinsic :: iso_c_binding, only : c_associated, c_double, c_f_pointer, c_loc, c_null_ptr, c_ptr
+   use, intrinsic :: iso_c_binding, only : c_associated, c_double, c_f_pointer, c_int, c_loc, &
+      & c_null_ptr, c_ptr
    use mctc_env, only : error_type, fatal_error, wp
    use mctc_io, only : structure_type
    use tblite_api_calculator, only : vp_calculator
@@ -31,6 +32,7 @@ module tblite_api_container
    use tblite_container, only : container_type
    use tblite_data_spin, only : get_spin_constant
    use tblite_external_field, only : electric_field
+   use tblite_external_point_charges, only : point_charges, new_xtb_point_charges
    use tblite_spin, only : spin_polarization, new_spin_polarization
    implicit none
    private
@@ -102,6 +104,67 @@ function new_electric_field_api(efield) result(vcont) &
    cont%ptr = electric_field(efield)
    vcont = c_loc(cont)
 end function new_electric_field_api
+
+
+function new_point_charges_api(vctx, vmol, vcalc, npc, charge, xyz, hardness) &
+      & result(vcont) bind(C, name=namespace//"new_point_charges")
+   type(c_ptr), value :: vctx
+   type(vp_context), pointer :: ctx
+   type(c_ptr), value :: vmol
+   type(vp_structure), pointer :: mol
+   type(c_ptr), value :: vcalc
+   type(vp_calculator), pointer :: calc
+   integer(c_int), value, intent(in) :: npc
+   real(c_double), intent(in) :: charge(npc)
+   real(c_double), intent(in) :: xyz(3, npc)
+   real(c_double), intent(in) :: hardness(npc)
+   type(c_ptr) :: vcont
+   type(vp_container), pointer :: cont
+
+   type(error_type), allocatable :: error
+   type(point_charges), allocatable :: pc
+   logical :: electrostatics
+
+   if (debug) print '("[Info]", 1x, a)', "new_point_charges"
+   vcont = c_null_ptr
+
+   if (.not.c_associated(vctx)) return
+   call c_f_pointer(vctx, ctx)
+
+   if (.not.c_associated(vmol)) then
+      call fatal_error(error, "Molecular structure data is missing")
+      call ctx%ptr%set_error(error)
+      return
+   end if
+   call c_f_pointer(vmol, mol)
+
+   if (.not.c_associated(vcalc)) then
+      call fatal_error(error, "Calculator object is missing")
+      call ctx%ptr%set_error(error)
+      return
+   end if
+   call c_f_pointer(vcalc, calc)
+
+   electrostatics = .false.
+   if (allocated(calc%ptr%coulomb)) electrostatics = allocated(calc%ptr%coulomb%es2)
+   if (.not.electrostatics) then
+      call fatal_error(error, "Calculator does not provide isotropic electrostatics")
+      call ctx%ptr%set_error(error)
+      return
+   end if
+
+   allocate(pc)
+   call new_xtb_point_charges(pc, mol%ptr, calc%ptr%bas, calc%ptr%coulomb%es2, &
+      & charge, xyz, hardness, error)
+   if (allocated(error)) then
+      call ctx%ptr%set_error(error)
+      return
+   end if
+
+   allocate(cont)
+   call move_alloc(pc, cont%ptr)
+   vcont = c_loc(cont)
+end function new_point_charges_api
 
 
 function new_spin_polarization_api(vctx, vmol, vcalc, wscale) result(vcont) &
