@@ -49,19 +49,6 @@ module tblite_coulomb_charge_effective
    end type effective_coulomb
 
 
-   !> Geometry shared by all shell combinations of one periodic atom pair.
-   type :: ko_distances
-      !> Squared distances to the periodic images
-      real(wp), allocatable :: r2(:)
-      !> Inverse distances, zero for excluded zero-distance images
-      real(wp), allocatable :: invr(:)
-      !> Cubes of the inverse distances
-      real(wp), allocatable :: invr3(:)
-   contains
-      !> Release the pair geometry
-      procedure :: delete => delete_ko_distances
-   end type ko_distances
-
    abstract interface
       !> Average Hubbard parameter for two shells
       pure function average_interface(gi, gj) result(gij)
@@ -339,13 +326,14 @@ subroutine get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
    !> Locally owned atom pairs in row order
    type(pair_list), intent(in) :: pairs
 
-   integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh
-   real(wp) :: vec(3), gam, val, s1, s3, sr
-   type(ko_distances) :: distances
+   integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh, itr
+   real(wp) :: vec(3), rij(3), r1, r2, g1, invr3, gam, gam2, val, s1, s3
+   real(wp) :: sr(maxval(nshell), maxval(nshell))
 
    !$omp parallel default(none) shared(amat) &
    !$omp shared(mol, nshell, hubbard, alpha, ewald, pairs) &
-   !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, gam, vec, val, s1, s3, sr, distances)
+   !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, itr, gam, gam2, vec, rij) &
+   !$omp private(r1, r2, g1, invr3, val, s1, s3, sr)
    !$omp do schedule(static, 1)
    do iat = 1, mol%nat
       izp = mol%id(iat)
@@ -355,13 +343,30 @@ subroutine get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
          jpair = pairs%find(jat, iat)
          jzp = mol%id(jat)
          vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-         call get_ko_distances(vec, ewald%strans, distances)
-         call get_amat_ko_ewald_3d(vec, alpha, ewald, distances, iat == jat, s1, s3)
+         ! The real-space 1/r^3 sum and the hardness-dependent residual share the short-range images
+         s3 = 0.0_wp
+         sr = 0.0_wp
+         do itr = 1, size(ewald%strans, 2)
+            rij = vec + ewald%strans(:, itr)
+            r2 = dot_product(rij, rij)
+            r1 = sqrt(r2)
+            if (r1 < eps) cycle
+            g1 = 1.0_wp/r1
+            invr3 = g1*g1*g1
+            s3 = s3 + erfc(alpha*r1)*invr3 + 2.0_wp*alpha*exp(-alpha*alpha*r2)/(sqrtpi*r2)
+            do ish = 1, nshell(iat)
+               do jsh = 1, merge(ish, nshell(jat), iat == jat)
+                  gam = hubbard(jsh, ish, jzp, izp)
+                  gam2 = 1.0_wp/(gam*gam)
+                  sr(jsh, ish) = sr(jsh, ish) + 1.0_wp/sqrt(r2 + gam2) - g1 + 0.5_wp*gam2*invr3
+               end do
+            end do
+         end do
+         call get_amat_ko_ewald_3d(vec, alpha, ewald, iat == jat, s1, s3)
          do ish = 1, nshell(iat)
             do jsh = 1, merge(ish, nshell(jat), iat == jat)
                gam = hubbard(jsh, ish, jzp, izp)
-               call get_amat_ko_short_3d(gam, distances, sr)
-               val = s1 + sr - 0.5_wp*s3/(gam*gam)
+               val = s1 + sr(jsh, ish) - 0.5_wp*s3/(gam*gam)
                if (iat == jat) val = val + gam
                if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + val
                amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + val
@@ -371,42 +376,30 @@ subroutine get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
 
    end do
    !$omp end do
-   call distances%delete()
    !$omp end parallel
 end subroutine get_amat_ko_3d
 
 
 !> Shell-independent generalized Ewald sums for one atom pair
-subroutine get_amat_ko_ewald_3d(rij, alpha, ewald, distances, onsite, s1, s3)
+subroutine get_amat_ko_ewald_3d(rij, alpha, ewald, onsite, s1, s3)
    !> Displacement between the atom pair
    real(wp), intent(in) :: rij(3)
    !> Ewald splitting parameter
    real(wp), intent(in) :: alpha
-   !> Pair geometry for the short-range translations
-   type(ko_distances), intent(in) :: distances
    !> Cached Ewald lattice data
    type(ewald_cache), intent(in) :: ewald
    !> Whether both indices belong to the same atom
    logical, intent(in) :: onsite
    !> Generalized Ewald sum for 1/r
    real(wp), intent(out) :: s1
-   !> Generalized Ewald sum for 1/r^3
-   real(wp), intent(out) :: s3
+   !> Generalized Ewald sum for 1/r^3, holding the real-space part on entry
+   real(wp), intent(inout) :: s3
 
    integer :: itr
-   real(wp) :: r1, r2, k, tmp, phase
+   real(wp) :: k, tmp, phase
 
    call get_amat_dir_3d(rij, alpha, ewald%dtrans, s1)
    if (onsite) s1 = s1 - 2.0_wp*alpha/sqrtpi
-
-   s3 = 0.0_wp
-   do itr = 1, size(distances%r2)
-      if (distances%invr(itr) == 0.0_wp) cycle
-      r2 = distances%r2(itr)
-      r1 = sqrt(r2)
-      s3 = s3 + erfc(alpha*r1)/(r2*r1) &
-         & + 2.0_wp*alpha*exp(-alpha*alpha*r2)/(sqrtpi*r2)
-   end do
 
    tmp = 0.0_wp
    do itr = 1, size(ewald%weight)
@@ -419,65 +412,6 @@ subroutine get_amat_ko_ewald_3d(rij, alpha, ewald, distances, onsite, s1, s3)
    s3 = s3 + 4.0_wp*pi/ewald%vol*(log(k) + s3_constant)
    if (onsite) s3 = s3 - 4.0_wp*pi/3.0_wp*k**3
 end subroutine get_amat_ko_ewald_3d
-
-
-!> Distances from an atom pair to all real-space translations
-subroutine get_ko_distances(rij, trans, distances)
-   !> Displacement between the atom pair
-   real(wp), intent(in) :: rij(3)
-   !> Lattice translation vectors
-   real(wp), intent(in) :: trans(:, :)
-   !> Pair geometry for the short-range translations
-   type(ko_distances), intent(inout) :: distances
-   integer :: itr, ntrans
-   real(wp) :: vec(3), r1, g1
-
-   ntrans = size(trans, 2)
-   if (.not.allocated(distances%r2)) then
-      allocate(distances%r2(ntrans), distances%invr(ntrans), distances%invr3(ntrans))
-   end if
-   do itr = 1, ntrans
-      vec = rij + trans(:, itr)
-      distances%r2(itr) = dot_product(vec, vec)
-      r1 = sqrt(distances%r2(itr))
-      g1 = 0.0_wp
-      if (r1 >= eps) g1 = 1.0_wp/r1
-      distances%invr(itr) = g1
-      distances%invr3(itr) = g1*g1*g1
-   end do
-end subroutine get_ko_distances
-
-
-!> Release each component independently
-subroutine delete_ko_distances(self)
-   !> Pair geometry to release
-   class(ko_distances), intent(inout) :: self
-
-   if (allocated(self%r2)) deallocate(self%r2)
-   if (allocated(self%invr)) deallocate(self%invr)
-   if (allocated(self%invr3)) deallocate(self%invr3)
-end subroutine delete_ko_distances
-
-
-!> Hardness-dependent short-range Klopman-Ohno residual
-subroutine get_amat_ko_short_3d(gam, distances, val)
-   !> Averaged Hubbard parameter
-   real(wp), intent(in) :: gam
-   !> Pair geometry for the short-range translations
-   type(ko_distances), intent(in) :: distances
-   !> Short-range interaction contribution
-   real(wp), intent(out) :: val
-   integer :: itr
-   real(wp) :: gam2
-
-   gam2 = 1.0_wp/(gam*gam)
-   val = 0.0_wp
-   do itr = 1, size(distances%r2)
-      if (distances%invr(itr) == 0.0_wp) cycle
-      val = val + 1.0_wp/sqrt(distances%r2(itr) + gam2) - distances%invr(itr) &
-         & + 0.5_wp*gam2*distances%invr3(itr)
-   end do
-end subroutine get_amat_ko_short_3d
 
 
 !> Calculate direct space Ewald contribution for a pair under 3D periodic boundary conditions
