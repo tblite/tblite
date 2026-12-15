@@ -346,6 +346,8 @@ subroutine get_amat_3d(mol, nshell, hubbard, coeff, kernel, alpha, ewald, amat, 
                      call get_residual_ko(1.0_wp/gam, r2, invr, rho)
                   case(kernel_mn)
                      call get_residual_mn(1.0_wp/gam, r2, invr, rho)
+                  case default
+                     rho = 0.0_wp
                   end select
                   sr(jsh, ish) = sr(jsh, ish) + rho
                end do
@@ -546,6 +548,9 @@ subroutine get_damat_pair_3d(mol, nshell, hubbard, coeff, kernel, alpha, ewald, 
                call get_residual_ko(1.0_wp/gam, r2, invr, rho, drho)
             case(kernel_mn)
                call get_residual_mn(1.0_wp/gam, r2, invr, rho, drho)
+            case default
+               rho = 0.0_wp
+               drho = 0.0_wp
             end select
             dG(:, jsh, ish) = dG(:, jsh, ish) + drho*rij
             dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + drho*vv
