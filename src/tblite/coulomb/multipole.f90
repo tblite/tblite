@@ -306,7 +306,7 @@ subroutine contract_local(ptr, wfn, ddscale, vd, vq, vs)
    integer :: iat, jat, ipair
    real(wp) :: dval(3), qval(6), sval
 
-   !$omp parallel do schedule(runtime) default(none) &
+   !$omp parallel do schedule(dynamic) default(none) &
    !$omp shared(ptr, wfn, ddscale, vd, vq, vs) &
    !$omp private(iat, jat, ipair, dval, qval, sval)
    do iat = 1, size(vd, 2)
@@ -498,7 +498,7 @@ subroutine get_multipole_matrix_0d(mol, rad, kdmp3, kdmp5, pairs, amat_sd, amat_
    integer :: iat, jat, ipair, jpair
    real(wp) :: r1, vec(3), g1, g3, g5, fdmp3, fdmp5, tc(6), rr
 
-   !$omp parallel do default(none) schedule(runtime) &
+   !$omp parallel do default(none) schedule(dynamic) &
    !$omp shared(mol, rad, kdmp3, kdmp5, pairs, amat_sd, amat_dd, amat_sq) &
    !$omp private(iat, jat, r1, vec, g1, g3, g5, fdmp3, fdmp5, tc, rr, ipair, jpair)
    do iat = 1, mol%nat
@@ -563,7 +563,7 @@ subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, alpha, ewald, pairs, 
 
    call get_dir_trans(mol%lattice, dtrans)
 
-   !$omp parallel do default(none) schedule(runtime) &
+   !$omp parallel do default(none) schedule(dynamic) &
    !$omp shared(mol, rad, alpha, ewald, dtrans, kdmp3, kdmp5, pairs, amat_sd, amat_dd, amat_sq) &
    !$omp private(iat, jat, vec, rr, d_sd, d_dd, d_sq, r_sd, r_dd, r_sq, ipair, jpair)
    do iat = 1, mol%nat
@@ -584,7 +584,7 @@ subroutine get_multipole_matrix_3d(mol, rad, kdmp3, kdmp5, alpha, ewald, pairs, 
       end do
    end do
 
-   !$omp parallel do default(none) schedule(runtime) &
+   !$omp parallel do default(none) schedule(dynamic) &
    !$omp shared(mol, alpha, pairs, amat_dd, amat_sq) private(iat, rr, k, ipair)
    do iat = 1, mol%nat
       ipair = pairs%find(iat, iat)
@@ -764,7 +764,7 @@ subroutine get_multipole_gradient_0d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, &
    real(wp) :: r1, r2, vec(3), rr, fdmp3, fdmp5, g1, g3, g5, g7, dG(3), dS(3, 3)
    real(wp) :: ddmp3, ddmp5, fddr, eq, edd, dpidpj, dpiv, dpjv, dpiqj, qidpj
 
-   !$omp parallel do default(none) schedule(static, 1) reduction(+:dEdr, gradient, sigma) &
+   !$omp parallel do default(none) schedule(dynamic) reduction(+:dEdr, gradient, sigma) &
    !$omp shared(mol, kdmp3, kdmp5, rad, qat, dpat, qpat, partition) &
    !$omp private(iat, jat, r1, r2, vec, rr, fdmp3, fdmp5, g1, g3, g5, g7, dG, dS, &
    !$omp& ddmp3, ddmp5, fddr, eq, edd, dpidpj, dpiv, dpjv, dpiqj, qidpj)
@@ -880,7 +880,7 @@ subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, al
 
    call get_dir_trans(mol%lattice, dtrans)
 
-   !$omp parallel do default(none) schedule(static, 1) reduction(+:dEdr, gradient, sigma) &
+   !$omp parallel do default(none) schedule(dynamic) reduction(+:dEdr, gradient, sigma) &
    !$omp shared(mol, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
    !$omp shared(partition) &
    !$omp private(iat, jat, vec, rr, dEd, dGd, dGr, dSd, dSr, erec, edir)
@@ -902,7 +902,7 @@ subroutine get_multipole_gradient_3d(mol, rad, kdmp3, kdmp5, qat, dpat, qpat, al
       end do
    end do
 
-   !$omp parallel do default(none) schedule(static, 1) reduction(+:dEdr, sigma) &
+   !$omp parallel do default(none) schedule(dynamic) reduction(+:dEdr, sigma) &
    !$omp shared(mol, kdmp3, kdmp5, alpha, ewald, dtrans, rad, qat, dpat, qpat) &
    !$omp shared(partition) &
    !$omp private(iat, vec, rr, dEd, dGd, dGr, dSd, dSr, erec, edir)
