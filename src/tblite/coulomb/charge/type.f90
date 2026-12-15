@@ -21,17 +21,14 @@
 module tblite_coulomb_charge_type
    use mctc_env, only : wp
    use mctc_io, only : structure_type
-   use tblite_blas, only : gemv
    use tblite_container_cache, only : container_cache
    use tblite_coulomb_cache, only : coulomb_cache
    use tblite_coulomb_type, only : coulomb_type
-   use tblite_partition, only : pair_list, work_partition
+   use tblite_partition, only : owns_pair, pair_list
    use tblite_scf_potential, only : potential_type
    use tblite_wavefunction_type, only : wavefunction_type
    implicit none
    private
-
-   public :: get_coulomb_matrix_from_blocks
 
    !> General second-order electrostatics
    type, public, extends(coulomb_type), abstract :: coulomb_charge_type
@@ -54,50 +51,42 @@ module tblite_coulomb_charge_type
       procedure :: get_potential_gradient
       !> Evaluate gradient contributions from the selfconsistent interaction
       procedure :: get_gradient
-      !> Evaluate Coulomb matrix
+      !> Evaluate the Coulomb matrix blocks of the locally owned atom pairs
       procedure(get_coulomb_matrix), deferred :: get_coulomb_matrix
-      !> Evaluate local Coulomb blocks; the default packs the full matrix
-      procedure :: get_coulomb_blocks
-      !> Evaluate uncontracted derivatives of Coulomb matrix
-      procedure(get_coulomb_derivs), deferred :: get_coulomb_derivs
-      !> Accumulate charge-contracted derivatives into the gradient and strain
-      procedure :: get_coulomb_derivs_contracted
+      !> Evaluate the Coulomb matrix derivatives of one atom pair
+      procedure(get_pair_derivs), deferred :: get_pair_derivs
    end type coulomb_charge_type
 
    abstract interface
-      !> Evaluate coulomb matrix
-      subroutine get_coulomb_matrix(self, mol, cache, amat)
-         import :: coulomb_charge_type, structure_type, coulomb_cache, wp
+      !> Evaluate the Coulomb matrix blocks of the locally owned atom pairs
+      subroutine get_coulomb_matrix(self, mol, cache)
+         import :: coulomb_charge_type, structure_type, coulomb_cache
          !> Instance of the electrostatic container
          class(coulomb_charge_type), intent(in) :: self
          !> Molecular structure data
          type(structure_type), intent(in) :: mol
-         !> Reusable data container
+         !> Reusable data container, local pair list and Coulomb blocks to overwrite
          type(coulomb_cache), intent(inout) :: cache
-         !> Coulomb matrix
-         real(wp), contiguous, intent(out) :: amat(:, :)
       end subroutine get_coulomb_matrix
 
-      !> Evaluate uncontracted derivatives of Coulomb matrix
-      subroutine get_coulomb_derivs(self, mol, cache, qat, qsh, dadr, dadL, atrace)
+      !> Evaluate the Coulomb matrix derivatives of one atom pair
+      subroutine get_pair_derivs(self, mol, cache, iat, jat, dG, dS)
          import :: coulomb_charge_type, structure_type, coulomb_cache, wp
          !> Instance of the electrostatic container
          class(coulomb_charge_type), intent(in) :: self
          !> Molecular structure data
          type(structure_type), intent(in) :: mol
-         !> Reusable data container
-         type(coulomb_cache), intent(inout) :: cache
-         !> Atomic partial charges
-         real(wp), intent(in) :: qat(:)
-         !> Shell-resolved partial charges
-         real(wp), intent(in) :: qsh(:)
-         !> Derivative of interactions with respect to cartesian displacements
-         real(wp), contiguous, intent(out) :: dadr(:, :, :)
-         !> Derivative of interactions with respect to strain deformations
-         real(wp), contiguous, intent(out) :: dadL(:, :, :)
-         !> On-site derivatives with respect to cartesian displacements
-         real(wp), contiguous, intent(out) :: atrace(:, :)
-      end subroutine get_coulomb_derivs
+         !> Reusable data container, updated for this geometry
+         type(coulomb_cache), intent(in) :: cache
+         !> First atom
+         integer, intent(in) :: iat
+         !> Second atom
+         integer, intent(in) :: jat
+         !> Derivatives with respect to the position of the first atom, indexed by (:, jsh, ish)
+         real(wp), intent(out) :: dG(:, :, :)
+         !> Strain derivatives, indexed by (:, :, jsh, ish)
+         real(wp), intent(out) :: dS(:, :, :, :)
+      end subroutine get_pair_derivs
    end interface
 
 contains
@@ -125,78 +114,13 @@ subroutine update(self, mol, cache)
       if (any(shape(ptr%local_amat) /= [msh, msh, nlocal])) deallocate(ptr%local_amat)
    end if
    if (.not.allocated(ptr%local_amat)) allocate(ptr%local_amat(msh, msh, nlocal))
-   call self%get_coulomb_blocks(mol, ptr, ptr%pairs, ptr%local_amat)
+   call self%get_coulomb_matrix(mol, ptr)
 
    if (.not.allocated(ptr%vvec)) then
       allocate(ptr%vvec(sum(self%nshell)))
    end if
 
 end subroutine update
-
-
-!> Compatibility path for implementations providing only the full matrix builder.
-subroutine get_coulomb_blocks(self, mol, cache, pairs, blocks)
-   !> Instance of the electrostatic container
-   class(coulomb_charge_type), intent(in) :: self
-   !> Molecular structure data
-   type(structure_type), intent(in) :: mol
-   !> Reusable data container
-   type(coulomb_cache), intent(inout) :: cache
-   !> Locally owned atom pairs in row order
-   type(pair_list), intent(in) :: pairs
-   !> Coulomb blocks indexed by row shell, neighbour shell, and local pair
-   real(wp), contiguous, intent(out) :: blocks(:, :, :)
-
-   real(wp), allocatable :: full_matrix(:, :)
-   integer :: iat, jat, ipair, ii, jj
-
-   allocate(full_matrix(sum(self%nshell), sum(self%nshell)))
-   call self%get_coulomb_matrix(mol, cache, full_matrix)
-   blocks(:, :, :) = 0.0_wp
-   do iat = 1, mol%nat
-      ii = self%offset(iat)
-      do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
-         jat = pairs%neighbour(ipair)
-         jj = self%offset(jat)
-         blocks(:self%nshell(iat), :self%nshell(jat), ipair) &
-            & = full_matrix(ii+1:ii+self%nshell(iat), jj+1:jj+self%nshell(jat))
-      end do
-   end do
-end subroutine get_coulomb_blocks
-
-
-!> Assemble a full matrix only for callers explicitly requesting dense storage.
-subroutine get_coulomb_matrix_from_blocks(self, mol, cache, partition, amat)
-   !> Instance implementing direct local block construction
-   class(coulomb_charge_type), intent(in) :: self
-   !> Molecular structure data
-   type(structure_type), intent(in) :: mol
-   !> Reusable data container
-   type(coulomb_cache), intent(inout) :: cache
-   !> Share of atom pairs included in the matrix
-   type(work_partition), intent(in) :: partition
-   !> Coulomb matrix, zero outside the owned pairs
-   real(wp), contiguous, intent(out) :: amat(:, :)
-
-   type(pair_list) :: pairs
-   real(wp), allocatable :: blocks(:, :, :)
-   integer :: iat, jat, ipair, ii, jj, msh
-
-   call pairs%update(partition, mol%nat)
-   msh = maxval(self%nshell)
-   allocate(blocks(msh, msh, size(pairs%neighbour)))
-   call self%get_coulomb_blocks(mol, cache, pairs, blocks)
-   amat(:, :) = 0.0_wp
-   do iat = 1, mol%nat
-      ii = self%offset(iat)
-      do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
-         jat = pairs%neighbour(ipair)
-         jj = self%offset(jat)
-         amat(ii+1:ii+self%nshell(iat), jj+1:jj+self%nshell(jat)) &
-            & = blocks(:self%nshell(iat), :self%nshell(jat), ipair)
-      end do
-   end do
-end subroutine get_coulomb_matrix_from_blocks
 
 
 !> Evaluate selfconsistent energy of the interaction
@@ -213,39 +137,25 @@ subroutine get_energy(self, mol, cache, wfn, energies)
    real(wp), intent(inout) :: energies(:)
 
    type(coulomb_cache), pointer :: ptr
+   integer :: iat, ii, ish
+   real(wp), allocatable :: qvec(:)
 
    call view(cache, ptr)
-
    if (self%shell_resolved) then
-      call add_charge_energy(self, ptr, wfn%qsh(:, 1), energies)
+      qvec = wfn%qsh(:, 1)
    else
-      call add_charge_energy(self, ptr, wfn%qat(:, 1), energies)
+      qvec = wfn%qat(:, 1)
    end if
-end subroutine get_energy
-
-
-!> Accumulate atom-resolved energies directly from shell or atomic charges.
-subroutine add_charge_energy(self, ptr, charges, energies)
-   !> Instance of the electrostatic container
-   class(coulomb_charge_type), intent(in) :: self
-   !> Local Coulomb blocks and reusable contraction workspace
-   type(coulomb_cache), intent(inout) :: ptr
-   !> Shell or atomic charges, matching the resolution of self
-   real(wp), intent(in) :: charges(:)
-   !> Atom-resolved electrostatic energies to accumulate into
-   real(wp), intent(inout) :: energies(:)
-
-   integer :: iat, ii, ish
 
    ptr%vvec = 0.0_wp
-   call contract_local(self, ptr%pairs, ptr%local_amat, charges, ptr%vvec)
-   do iat = 1, size(self%nshell)
+   call contract_local(self, ptr%pairs, ptr%local_amat, qvec, ptr%vvec)
+   do iat = 1, mol%nat
       ii = self%offset(iat)
       do ish = 1, self%nshell(iat)
-         energies(iat) = energies(iat) + 0.5_wp*ptr%vvec(ii+ish)*charges(ii+ish)
+         energies(iat) = energies(iat) + 0.5_wp*ptr%vvec(ii+ish)*qvec(ii+ish)
       end do
    end do
-end subroutine add_charge_energy
+end subroutine get_energy
 
 
 !> Evaluate charge dependent potential shift from the interaction
@@ -289,7 +199,7 @@ subroutine contract_local(self, pairs, amat, charges, values)
    integer :: iat, jat, ipair, ii, jj, ish, jsh
    real(wp) :: local_values(size(amat, 1))
 
-   !$omp parallel do schedule(runtime) default(none) &
+   !$omp parallel do schedule(dynamic) default(none) &
    !$omp shared(self, pairs, amat, charges, values) &
    !$omp private(iat, jat, ipair, ii, jj, ish, jsh, local_values)
    do iat = 1, size(self%nshell)
@@ -309,6 +219,102 @@ subroutine contract_local(self, pairs, amat, charges, values)
 end subroutine contract_local
 
 
+!> Evaluate the derivatives of the Coulomb potential shifts for one charge resolution
+subroutine get_coulomb_derivs(self, mol, cache, qvec, dqdr, dqdL, dvdr, dvdL)
+   !> Instance of the electrostatic container
+   class(coulomb_charge_type), intent(in) :: self
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+   !> Reusable data container, updated for this geometry
+   type(coulomb_cache), intent(in) :: cache
+   !> Atomic or shell-resolved partial charges, matching the resolution of self
+   real(wp), intent(in) :: qvec(:)
+   !> Derivative of the charges with respect to cartesian displacements
+   real(wp), intent(in) :: dqdr(:, :, :)
+   !> Derivative of the charges with respect to strain deformations
+   real(wp), intent(in) :: dqdL(:, :, :)
+   !> Derivative of the potential shifts with respect to cartesian displacements
+   real(wp), intent(out) :: dvdr(:, :, :)
+   !> Derivative of the potential shifts with respect to strain deformations
+   real(wp), intent(inout) :: dvdL(:, :, :)
+
+   integer :: iat, jat, ii, jj, ish, jsh, ic, jc
+   real(wp) :: dG(3, maxval(self%nshell), maxval(self%nshell))
+   real(wp) :: dS(3, 3, maxval(self%nshell), maxval(self%nshell))
+   real(wp), allocatable :: dvdL_local(:, :, :), tmpdq(:)
+
+   dvdr = 0.0_wp
+
+   ! The off-diagonal entries dvdr(:, iat, jj+jsh) and dvdr(:, jat, ii+ish) are only
+   ! written for the atom pair (iat, jat) and can be stored without a reduction
+   !$omp parallel default(none) shared(dvdr, dvdL, self, mol, cache, qvec) &
+   !$omp private(iat, jat, ii, jj, ish, jsh, dG, dS, dvdL_local)
+   allocate(dvdL_local(size(dvdL, 1), size(dvdL, 2), size(dvdL, 3)), source=0.0_wp)
+   !$omp do schedule(dynamic)
+   do iat = 1, mol%nat
+      ii = self%offset(iat)
+      do jat = 1, iat-1
+         if (.not.owns_pair(self%partition, iat, jat)) cycle
+         jj = self%offset(jat)
+         call self%get_pair_derivs(mol, cache, iat, jat, dG, dS)
+         do ish = 1, self%nshell(iat)
+            do jsh = 1, self%nshell(jat)
+               dvdr(:, iat, jj+jsh) = dvdr(:, iat, jj+jsh) + dG(:, jsh, ish)*qvec(ii+ish)
+               dvdr(:, jat, ii+ish) = dvdr(:, jat, ii+ish) - dG(:, jsh, ish)*qvec(jj+jsh)
+               dvdL_local(:, :, jj+jsh) = dvdL_local(:, :, jj+jsh) &
+                  & + dS(:, :, jsh, ish)*qvec(ii+ish)
+               dvdL_local(:, :, ii+ish) = dvdL_local(:, :, ii+ish) &
+                  & + dS(:, :, jsh, ish)*qvec(jj+jsh)
+            end do
+         end do
+      end do
+
+      if (.not.owns_pair(self%partition, iat, iat)) cycle
+      call self%get_pair_derivs(mol, cache, iat, iat, dG, dS)
+      do ish = 1, self%nshell(iat)
+         do jsh = 1, ish-1
+            dvdL_local(:, :, ii+jsh) = dvdL_local(:, :, ii+jsh) &
+               & + dS(:, :, jsh, ish)*qvec(ii+ish)
+            dvdL_local(:, :, ii+ish) = dvdL_local(:, :, ii+ish) &
+               & + dS(:, :, jsh, ish)*qvec(ii+jsh)
+         end do
+         dvdL_local(:, :, ii+ish) = dvdL_local(:, :, ii+ish) &
+            & + dS(:, :, ish, ish)*qvec(ii+ish)
+      end do
+   end do
+   !$omp end do
+   !$omp critical (coulomb_derivs_)
+   dvdL = dvdL + dvdL_local
+   !$omp end critical (coulomb_derivs_)
+   deallocate(dvdL_local)
+   !$omp end parallel
+
+   ! Diagonal Coulomb matrix derivative, before the charge derivatives are added
+   do iat = 1, mol%nat
+      ii = self%offset(iat)
+      do ish = 1, self%nshell(iat)
+         dvdr(:, iat, ii+ish) = - sum(dvdr(:, :, ii+ish), dim=2)
+      end do
+   end do
+
+   allocate(tmpdq(size(qvec)))
+   do ic = 1, 3
+      do iat = 1, mol%nat
+         ! Charge derivative
+         tmpdq = dqdr(ic, iat, :)
+         call contract_local(self, cache%pairs, cache%local_amat, tmpdq, dvdr(ic, iat, :))
+      end do
+
+      do jc = 1, 3
+         ! Charge derivative
+         tmpdq = dqdL(ic, jc, :)
+         call contract_local(self, cache%pairs, cache%local_amat, tmpdq, dvdL(ic, jc, :))
+      end do
+   end do
+end subroutine get_coulomb_derivs
+
+
+!> Evaluate gradient of the charge dependent potential shift from the interaction
 subroutine get_potential_gradient(self, mol, cache, wfn, pot)
    !> Instance of the electrostatic container
    class(coulomb_charge_type), intent(in) :: self
@@ -321,65 +327,16 @@ subroutine get_potential_gradient(self, mol, cache, wfn, pot)
    !> Density dependent potential
    type(potential_type), intent(inout) :: pot
 
-   integer :: ic, jc, iat, ndim, ii, ish
-   real(wp), allocatable :: dadr(:, :, :), dadL(:, :, :), datr(:, :), tmpdq(:)
    type(coulomb_cache), pointer :: ptr
 
    call view(cache, ptr)
 
-   ndim = sum(self%nshell)
-   allocate(dadr(3, mol%nat, ndim), dadL(3, 3, ndim), datr(3, ndim), tmpdq(ndim))
-
-   ! Get derivatives of the Coulomb matrix already contracted with the atom-resolved charges
-   call self%get_coulomb_derivs(mol, ptr, wfn%qat(:, 1), wfn%qsh(:, 1), dadr, dadL, datr)
-
-   if(self%shell_resolved) then
-      ! Off-diagonal Coulomb matrix derivative
-      pot%dvshdr(:, :, :, 1) = dadr
-
-      do ic = 1, 3
-         do iat = 1, mol%nat
-            ii = self%offset(iat)
-            do ish = 1, self%nshell(iat)
-               ! Diagonal Coulomb matrix derivative
-               pot%dvshdr(ic, iat, ii+ish, 1) = - sum(dadr(ic, :, ii+ish))
-            end do
-            ! Charge derivative
-            tmpdq = wfn%dqshdr(ic, iat, :, 1)
-            call contract_local(self, ptr%pairs, ptr%local_amat, tmpdq, pot%dvshdr(ic, iat, :, 1))
-         end do
-
-         ! Coulomb matrix derivative
-         pot%dvshdL(ic, :, :, 1) = pot%dvshdL(ic, :, :, 1) + dadL(ic, :, :)
-         do jc = 1, 3
-            ! Charge derivative
-            tmpdq = wfn%dqshdL(ic, jc, :, 1)
-            call contract_local(self, ptr%pairs, ptr%local_amat, tmpdq, pot%dvshdL(ic, jc, :, 1))
-         end do
-      end do
-
+   if (self%shell_resolved) then
+      call get_coulomb_derivs(self, mol, ptr, wfn%qsh(:, 1), wfn%dqshdr(:, :, :, 1), &
+         & wfn%dqshdL(:, :, :, 1), pot%dvshdr(:, :, :, 1), pot%dvshdL(:, :, :, 1))
    else
-      ! Off-diagonal Coulomb matrix derivative
-      pot%dvatdr(:, :, :, 1) = dadr
-
-      do ic = 1, 3
-         do iat = 1, mol%nat
-            ! Diagonal Coulomb matrix derivative
-            pot%dvatdr(ic, iat, iat, 1) = - sum(dadr(ic, :, iat))
-
-            ! Charge derivative
-            tmpdq = wfn%dqatdr(ic, iat, :, 1)
-            call contract_local(self, ptr%pairs, ptr%local_amat, tmpdq, pot%dvatdr(ic, iat, :, 1))
-         end do
-
-         ! Coulomb matrix derivative
-         pot%dvatdL(ic, :, :, 1) = pot%dvatdL(ic, :, :, 1) + dadL(ic, :, :)
-         do jc = 1, 3
-            ! Charge derivative
-            tmpdq = wfn%dqatdL(ic, jc, :, 1)
-            call contract_local(self, ptr%pairs, ptr%local_amat, tmpdq, pot%dvatdL(ic, jc, :, 1))
-         end do
-      end do
+      call get_coulomb_derivs(self, mol, ptr, wfn%qat(:, 1), wfn%dqatdr(:, :, :, 1), &
+         & wfn%dqatdL(:, :, :, 1), pot%dvatdr(:, :, :, 1), pot%dvatdL(:, :, :, 1))
    end if
 
 end subroutine get_potential_gradient
@@ -401,48 +358,64 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    real(wp), contiguous, intent(inout) :: sigma(:, :)
 
    type(coulomb_cache), pointer :: ptr
+   integer :: iat, jat, ii, jj, ish, jsh
+   real(wp) :: qq, dGp(3), dSp(3, 3)
+   real(wp) :: dG(3, maxval(self%nshell), maxval(self%nshell))
+   real(wp) :: dS(3, 3, maxval(self%nshell), maxval(self%nshell))
+   real(wp), allocatable :: qvec(:), gradient_local(:, :), sigma_local(:, :)
 
    call view(cache, ptr)
-
-   call self%get_coulomb_derivs_contracted(mol, ptr, wfn%qat(:, 1), wfn%qsh(:, 1), gradient, sigma)
-
-end subroutine get_gradient
-
-
-!> Default contraction for Coulomb models providing full potential derivatives
-subroutine get_coulomb_derivs_contracted(self, mol, cache, qat, qsh, gradient, sigma)
-   !> Instance of the electrostatic container
-   class(coulomb_charge_type), intent(in) :: self
-   !> Molecular structure data
-   type(structure_type), intent(in) :: mol
-   !> Reusable data container
-   type(coulomb_cache), intent(inout) :: cache
-   !> Atomic partial charges
-   real(wp), intent(in) :: qat(:)
-   !> Shell-resolved partial charges
-   real(wp), intent(in) :: qsh(:)
-   !> Molecular gradient to accumulate into
-   real(wp), contiguous, intent(inout) :: gradient(:, :)
-   !> Strain derivatives to accumulate into
-   real(wp), contiguous, intent(inout) :: sigma(:, :)
-
-   integer :: ndim
-   real(wp), allocatable :: dadr(:, :, :), dadL(:, :, :), datr(:, :)
-
-   ndim = sum(self%nshell)
-   allocate(dadr(3, mol%nat, ndim), dadL(3, 3, ndim), datr(3, ndim))
-
-   call self%get_coulomb_derivs(mol, cache, qat, qsh, dadr, dadL, datr)
-
    if (self%shell_resolved) then
-      call gemv(dadr, qsh, gradient, beta=1.0_wp)
-      call gemv(dadL, qsh, sigma, beta=1.0_wp, alpha=0.5_wp)
+      qvec = wfn%qsh(:, 1)
    else
-      call gemv(dadr, qat, gradient, beta=1.0_wp)
-      call gemv(dadL, qat, sigma, beta=1.0_wp, alpha=0.5_wp)
+      qvec = wfn%qat(:, 1)
    end if
 
-end subroutine get_coulomb_derivs_contracted
+   ! Contract each atom pair right away, the derivatives of the Coulomb matrix are never stored
+   !$omp parallel default(none) &
+   !$omp shared(self, mol, ptr, qvec, gradient, sigma) &
+   !$omp private(iat, jat, ii, jj, ish, jsh, qq, dGp, dSp, dG, dS) &
+   !$omp private(gradient_local, sigma_local)
+   allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
+   allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
+   !$omp do schedule(dynamic)
+   do iat = 1, mol%nat
+      ii = self%offset(iat)
+      do jat = 1, iat-1
+         if (.not.owns_pair(self%partition, iat, jat)) cycle
+         jj = self%offset(jat)
+         call self%get_pair_derivs(mol, ptr, iat, jat, dG, dS)
+         dGp = 0.0_wp
+         dSp = 0.0_wp
+         do ish = 1, self%nshell(iat)
+            do jsh = 1, self%nshell(jat)
+               qq = qvec(ii+ish)*qvec(jj+jsh)
+               dGp = dGp + dG(:, jsh, ish)*qq
+               dSp = dSp + dS(:, :, jsh, ish)*qq
+            end do
+         end do
+         gradient_local(:, iat) = gradient_local(:, iat) + dGp
+         gradient_local(:, jat) = gradient_local(:, jat) - dGp
+         sigma_local = sigma_local + dSp
+      end do
+
+      if (.not.owns_pair(self%partition, iat, iat)) cycle
+      call self%get_pair_derivs(mol, ptr, iat, iat, dG, dS)
+      do ish = 1, self%nshell(iat)
+         do jsh = 1, ish-1
+            sigma_local = sigma_local + dS(:, :, jsh, ish)*(qvec(ii+ish)*qvec(ii+jsh))
+         end do
+         sigma_local = sigma_local + dS(:, :, ish, ish)*(0.5_wp*qvec(ii+ish)**2)
+      end do
+   end do
+   !$omp end do
+   !$omp critical (coulomb_gradient_)
+   gradient = gradient + gradient_local
+   sigma = sigma + sigma_local
+   !$omp end critical (coulomb_gradient_)
+   deallocate(gradient_local, sigma_local)
+   !$omp end parallel
+end subroutine get_gradient
 
 
 !> Get information about density dependent quantities used in the energy
