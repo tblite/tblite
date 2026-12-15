@@ -288,7 +288,7 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG, dS)
    real(wp), intent(out) :: dS(:, :, :, :)
 
    integer :: izp, jzp, ish, jsh, ic
-   real(wp) :: vec(3), r1, gam, dtmp
+   real(wp) :: vec(3), r1, g1, gam, dtmp
 
    ! Without a lattice the on-site interaction does not depend on the geometry
    if (iat == jat) then
@@ -301,10 +301,11 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG, dS)
    jzp = mol%id(jat)
    vec = mol%xyz(:, iat) - mol%xyz(:, jat)
    r1 = norm2(vec)
-   dtmp = -1.0_wp / (r1*r1*r1)
+   g1 = 1.0_wp/r1
+   dtmp = -g1*g1*g1
    do ish = 1, nshell(iat)
       do jsh = 1, nshell(jat)
-         gam = dtmp - dexp_gamma(r1, hubbard(ish, izp), hubbard(jsh, jzp))/r1
+         gam = dtmp - dexp_gamma(r1, hubbard(ish, izp), hubbard(jsh, jzp))*g1
          dG(:, jsh, ish) = gam*vec
          do ic = 1, 3
             dS(:, ic, jsh, ish) = dG(:, jsh, ish)*vec(ic)
