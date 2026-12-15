@@ -258,20 +258,20 @@ subroutine get_pair_derivs(self, mol, cache, iat, jat, dG, dS)
    integer, intent(in) :: jat
    !> Derivatives with respect to the position of the first atom, indexed by (:, jsh, ish)
    real(wp), intent(out) :: dG(:, :, :)
-   !> Strain derivatives, indexed by (:, :, jsh, ish), only evaluated for periodic systems
+   !> Strain derivatives, indexed by (:, :, jsh, ish)
    real(wp), intent(out) :: dS(:, :, :, :)
 
    if (any(mol%periodic)) then
       call get_damat_pair_3d(mol, self%nshell, self%hubbard, cache%wsc, cache%alpha, &
          & cache%charge_ewald, iat, jat, dG, dS)
    else
-      call get_damat_pair_0d(mol, self%nshell, self%hubbard, iat, jat, dG)
+      call get_damat_pair_0d(mol, self%nshell, self%hubbard, iat, jat, dG, dS)
    end if
 end subroutine get_pair_derivs
 
 
 !> Coulomb matrix derivatives of one atom pair in a finite system
-subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG)
+subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG, dS)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Number of shells for each atom
@@ -284,9 +284,18 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG)
    integer, intent(in) :: jat
    !> Derivatives with respect to the position of the first atom
    real(wp), intent(out) :: dG(:, :, :)
+   !> Strain derivatives
+   real(wp), intent(out) :: dS(:, :, :, :)
 
-   integer :: izp, jzp, ish, jsh
+   integer :: izp, jzp, ish, jsh, ic
    real(wp) :: vec(3), r1, gam, dtmp
+
+   ! Without a lattice the on-site interaction does not depend on the geometry
+   if (iat == jat) then
+      dG = 0.0_wp
+      dS = 0.0_wp
+      return
+   end if
 
    izp = mol%id(iat)
    jzp = mol%id(jat)
@@ -297,6 +306,9 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG)
       do jsh = 1, nshell(jat)
          gam = dtmp - dexp_gamma(r1, hubbard(ish, izp), hubbard(jsh, jzp))/r1
          dG(:, jsh, ish) = gam*vec
+         do ic = 1, 3
+            dS(:, ic, jsh, ish) = dG(:, jsh, ish)*vec(ic)
+         end do
       end do
    end do
 end subroutine get_damat_pair_0d

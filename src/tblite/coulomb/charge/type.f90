@@ -84,7 +84,7 @@ module tblite_coulomb_charge_type
          integer, intent(in) :: jat
          !> Derivatives with respect to the position of the first atom, indexed by (:, jsh, ish)
          real(wp), intent(out) :: dG(:, :, :)
-         !> Strain derivatives, indexed by (:, :, jsh, ish), only evaluated for periodic systems
+         !> Strain derivatives, indexed by (:, :, jsh, ish)
          real(wp), intent(out) :: dS(:, :, :, :)
       end subroutine get_pair_derivs
    end interface
@@ -238,20 +238,17 @@ subroutine get_coulomb_derivs(self, mol, cache, qvec, dqdr, dqdL, dvdr, dvdL)
    !> Derivative of the potential shifts with respect to strain deformations
    real(wp), intent(inout) :: dvdL(:, :, :)
 
-   logical :: periodic
    integer :: iat, jat, ii, jj, ish, jsh, ic, jc
-   real(wp) :: rij(3)
    real(wp) :: dG(3, maxval(self%nshell), maxval(self%nshell))
    real(wp) :: dS(3, 3, maxval(self%nshell), maxval(self%nshell))
    real(wp), allocatable :: dvdL_local(:, :, :), tmpdq(:)
 
    dvdr = 0.0_wp
-   periodic = any(mol%periodic)
 
    ! The off-diagonal entries dvdr(:, iat, jj+jsh) and dvdr(:, jat, ii+ish) are only
    ! written for the atom pair (iat, jat) and can be stored without a reduction
-   !$omp parallel default(none) shared(dvdr, dvdL, self, mol, cache, qvec, periodic) &
-   !$omp private(iat, jat, ii, jj, ish, jsh, ic, rij, dG, dS, dvdL_local)
+   !$omp parallel default(none) shared(dvdr, dvdL, self, mol, cache, qvec) &
+   !$omp private(iat, jat, ii, jj, ish, jsh, dG, dS, dvdL_local)
    allocate(dvdL_local(size(dvdL, 1), size(dvdL, 2), size(dvdL, 3)), source=0.0_wp)
    !$omp do schedule(runtime)
    do iat = 1, mol%nat
@@ -260,16 +257,6 @@ subroutine get_coulomb_derivs(self, mol, cache, qvec, dqdr, dqdL, dvdr, dvdL)
          if (.not.owns_pair(self%partition, iat, jat)) cycle
          jj = self%offset(jat)
          call self%get_pair_derivs(mol, cache, iat, jat, dG, dS)
-         if (.not.periodic) then
-            rij = mol%xyz(:, iat) - mol%xyz(:, jat)
-            do ish = 1, self%nshell(iat)
-               do jsh = 1, self%nshell(jat)
-                  do ic = 1, 3
-                     dS(:, ic, jsh, ish) = dG(:, jsh, ish)*rij(ic)
-                  end do
-               end do
-            end do
-         end if
          do ish = 1, self%nshell(iat)
             do jsh = 1, self%nshell(jat)
                dvdr(:, iat, jj+jsh) = dvdr(:, iat, jj+jsh) + dG(:, jsh, ish)*qvec(ii+ish)
@@ -282,7 +269,7 @@ subroutine get_coulomb_derivs(self, mol, cache, qvec, dqdr, dqdL, dvdr, dvdL)
          end do
       end do
 
-      if (.not.periodic .or. .not.owns_pair(self%partition, iat, iat)) cycle
+      if (.not.owns_pair(self%partition, iat, iat)) cycle
       call self%get_pair_derivs(mol, cache, iat, iat, dG, dS)
       do ish = 1, self%nshell(iat)
          do jsh = 1, ish-1
@@ -371,9 +358,8 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    real(wp), contiguous, intent(inout) :: sigma(:, :)
 
    type(coulomb_cache), pointer :: ptr
-   logical :: periodic
-   integer :: iat, jat, ii, jj, ish, jsh, ic
-   real(wp) :: qq, rij(3), dGp(3), dSp(3, 3)
+   integer :: iat, jat, ii, jj, ish, jsh
+   real(wp) :: qq, dGp(3), dSp(3, 3)
    real(wp) :: dG(3, maxval(self%nshell), maxval(self%nshell))
    real(wp) :: dS(3, 3, maxval(self%nshell), maxval(self%nshell))
    real(wp), allocatable :: qvec(:), gradient_local(:, :), sigma_local(:, :)
@@ -384,12 +370,11 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
    else
       qvec = wfn%qat(:, 1)
    end if
-   periodic = any(mol%periodic)
 
    ! Contract each atom pair right away, the derivatives of the Coulomb matrix are never stored
    !$omp parallel default(none) &
-   !$omp shared(self, mol, ptr, qvec, periodic, gradient, sigma) &
-   !$omp private(iat, jat, ii, jj, ish, jsh, ic, qq, rij, dGp, dSp, dG, dS) &
+   !$omp shared(self, mol, ptr, qvec, gradient, sigma) &
+   !$omp private(iat, jat, ii, jj, ish, jsh, qq, dGp, dSp, dG, dS) &
    !$omp private(gradient_local, sigma_local)
    allocate(gradient_local(size(gradient, 1), size(gradient, 2)), source=0.0_wp)
    allocate(sigma_local(size(sigma, 1), size(sigma, 2)), source=0.0_wp)
@@ -406,22 +391,15 @@ subroutine get_gradient(self, mol, cache, wfn, gradient, sigma)
             do jsh = 1, self%nshell(jat)
                qq = qvec(ii+ish)*qvec(jj+jsh)
                dGp = dGp + dG(:, jsh, ish)*qq
-               if (periodic) dSp = dSp + dS(:, :, jsh, ish)*qq
+               dSp = dSp + dS(:, :, jsh, ish)*qq
             end do
          end do
-         if (.not.periodic) then
-            ! Without a lattice the strain derivative follows from the pair displacement
-            rij = mol%xyz(:, iat) - mol%xyz(:, jat)
-            do ic = 1, 3
-               dSp(:, ic) = dGp*rij(ic)
-            end do
-         end if
          gradient_local(:, iat) = gradient_local(:, iat) + dGp
          gradient_local(:, jat) = gradient_local(:, jat) - dGp
          sigma_local = sigma_local + dSp
       end do
 
-      if (.not.periodic .or. .not.owns_pair(self%partition, iat, iat)) cycle
+      if (.not.owns_pair(self%partition, iat, iat)) cycle
       call self%get_pair_derivs(mol, ptr, iat, iat, dG, dS)
       do ish = 1, self%nshell(iat)
          do jsh = 1, ish-1
