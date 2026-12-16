@@ -11,7 +11,7 @@ module test_post_processing
    use tblite_results, only : results_type
    use tblite_toml, only : toml_table, add_table, set_value, toml_key, get_value
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction, eeq_guess, &
-      & get_density_matrix
+      & get_density_matrix, get_molecular_quadrupole_moment
    use tblite_xtb_calculator, only : xtb_calculator
    use tblite_xtb_gfn2, only : new_gfn2_calculator
    use tblite_xtb_singlepoint, only : xtb_singlepoint
@@ -38,7 +38,8 @@ subroutine collect_post_processing(testsuite)
       new_unittest("post proc param dump", test_pproc_dump_param), &
       new_unittest("molmom param dipm", test_molmom_dipm_param, should_fail=.true.), &
       new_unittest("molmom param qp", test_molmom_qp_param, should_fail=.true.), &
-      new_unittest("check-m01-localization", test_m01_localization) &
+      new_unittest("check-m01-localization", test_m01_localization), &
+      new_unittest("molecular quadrupole tensor", test_molecular_quadrupole_tensor) &
    ]
 end subroutine collect_post_processing
 
@@ -386,5 +387,68 @@ subroutine test_m01_localization(error)
    if (allocated(error)) return
 
 end subroutine test_m01_localization
+
+
+subroutine test_molecular_quadrupole_tensor(error)
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol, rot
+   integer, parameter :: nat = 2
+   real(wp), parameter :: xyz(3, nat) = reshape([&
+      & 1.0_wp, 2.0_wp, 3.0_wp, -0.5_wp, 0.7_wp, -1.1_wp], [3, nat])
+   real(wp), parameter :: qat(nat) = [0.4_wp, -0.3_wp]
+   real(wp), parameter :: dpat(3, nat) = reshape([&
+      & 0.1_wp, -0.2_wp, 0.3_wp, -0.05_wp, 0.15_wp, 0.25_wp], [3, nat])
+   real(wp), parameter :: qpat(6, nat) = 0.0_wp
+   integer, parameter :: ij(3, 3) = reshape([1, 2, 4, 2, 3, 5, 4, 5, 6], [3, 3])
+   real(wp) :: qpmom(6), qprot(6), expected(6), tensor(3, 3), rmat(3, 3), dprot(3, nat)
+   real(wp) :: tr
+   integer :: iat, i, j
+
+   call new(mol, [8, 1], xyz)
+
+   ! Traceless moment 3/2 sum (q r r + r d + d r) - 1/2 sum (q r^2 + 2 r.d) delta,
+   ! the convention of the atomic quadrupoles (all six components scaled by 3/2)
+   expected(:) = 0.0_wp
+   do iat = 1, nat
+      tr = 0.5_wp * (qat(iat) * sum(xyz(:, iat)**2) + 2 * sum(xyz(:, iat) * dpat(:, iat)))
+      do i = 1, 3
+         do j = 1, i
+            expected(ij(j, i)) = expected(ij(j, i)) + 1.5_wp * (qat(iat) * xyz(i, iat) * xyz(j, iat) &
+               & + xyz(i, iat) * dpat(j, iat) + dpat(i, iat) * xyz(j, iat))
+         end do
+         expected(ij(i, i)) = expected(ij(i, i)) - tr
+      end do
+   end do
+
+   call get_molecular_quadrupole_moment(mol, qat, dpat, qpat, qpmom)
+   if (any(abs(qpmom - expected) > thr)) then
+      call test_failed(error, "Molecular quadrupole moment does not match")
+      print '(6es21.13)', qpmom
+      print '(6es21.13)', expected
+      return
+   end if
+
+   ! The moment of the rotated molecule is the rotated moment
+   rmat(:, :) = reshape([0.6_wp, 0.8_wp, 0.0_wp, -0.8_wp, 0.6_wp, 0.0_wp, &
+      & 0.0_wp, 0.0_wp, 1.0_wp], [3, 3])
+   call new(rot, [8, 1], matmul(rmat, xyz))
+   dprot(:, :) = matmul(rmat, dpat)
+   call get_molecular_quadrupole_moment(rot, qat, dprot, qpat, qprot)
+   do i = 1, 3
+      do j = 1, 3
+         tensor(j, i) = qpmom(ij(j, i))
+      end do
+   end do
+   tensor(:, :) = matmul(rmat, matmul(tensor, transpose(rmat)))
+   do i = 1, 3
+      do j = 1, i
+         call check(error, qprot(ij(j, i)), tensor(j, i), thr=thr)
+         if (allocated(error)) return
+      end do
+   end do
+
+end subroutine test_molecular_quadrupole_tensor
 
 end module test_post_processing
