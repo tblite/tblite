@@ -94,7 +94,7 @@ subroutine compute_features(self, mol, wfn, ints, calc, cache, mlcache, &
    !> Error handling
    type(error_type), allocatable, intent(out) :: error
 
-   integer :: spin
+   integer :: spin, ic, jc
    real(wp) :: ts, stmp
    type(d3_dispersion), allocatable :: d3
    real(wp), allocatable :: tmp_energy(:), e_ao(:), e_disp_tot(:), e_disp_ATM(:)
@@ -197,8 +197,28 @@ subroutine compute_features(self, mol, wfn, ints, calc, cache, mlcache, &
 
    tot_energy = tot_energy + tmp_energy
    if (allocated(calc%interactions)) then
-      call collect_interaction_energies(calc%interactions, mol, cache%icache, &
-         & wfn, dict, n_features, tot_energy)
+      select type (caches => cache%icache%raw)
+      type is (cache_list)
+         do ic = 1, calc%interactions%nc
+            if (.not. allocated(calc%interactions%list(ic)%raw)) cycle
+            select type (cont => calc%interactions%list(ic)%raw)
+            type is (container_list)
+               ! Unpack nested container list (e.g. C/Python solvation API)
+               select type (subcaches => caches%list(ic)%raw)
+               type is (cache_list)
+                  do jc = 1, cont%nc
+                     if (allocated(cont%list(jc)%raw)) then
+                        call collect_interaction_energy(cont%list(jc)%raw, mol, &
+                           & subcaches%list(jc), wfn, dict, n_features, tot_energy)
+                     end if
+                  end do
+               end select
+            class default
+               call collect_interaction_energy(cont, mol, caches%list(ic), &
+                  & wfn, dict, n_features, tot_energy)
+            end select
+         end do
+      end select
    end if
 
    call dict%add_entry("E_tot", tot_energy)
@@ -208,9 +228,9 @@ subroutine compute_features(self, mol, wfn, ints, calc, cache, mlcache, &
 end subroutine compute_features
 
 
-!> Evaluate and record energy contributions of an interaction container
-recursive subroutine collect_interaction_energies(cont, mol, cache, wfn, &
-   & dict, n_features, tot_energy)
+!> Evaluate and record energy contributions of a single interaction container
+subroutine collect_interaction_energy(cont, mol, cache, wfn, dict, n_features, &
+   & tot_energy)
    !> Interaction container to evaluate
    class(container_type), intent(in) :: cont
    !> Molecular structure data
@@ -226,23 +246,11 @@ recursive subroutine collect_interaction_energies(cont, mol, cache, wfn, &
    !> Running sum of atom-resolved energies
    real(wp), intent(inout) :: tot_energy(:)
 
-   integer :: ic
    real(wp), allocatable :: tmp_energy(:)
 
    allocate(tmp_energy(mol%nat), source=0.0_wp)
 
    select type (cont)
-   type is (container_list)
-      ! Recurse into nested container lists possibly added via the C/Python API
-      select type (caches => cache%raw)
-      type is (cache_list)
-         do ic = 1, cont%nc
-            if (allocated(cont%list(ic)%raw)) then
-               call collect_interaction_energies(cont%list(ic)%raw, mol, &
-                  & caches%list(ic), wfn, dict, n_features, tot_energy)
-            end if
-         end do
-      end select
    type is (alpb_solvation)
       call cont%get_energy(mol, cache, wfn, tmp_energy)
       call dict%add_entry("E_solv_elec", tmp_energy)
@@ -288,7 +296,7 @@ recursive subroutine collect_interaction_energies(cont, mol, cache, wfn, &
       tot_energy(:) = tot_energy + tmp_energy
    end select
 
-end subroutine collect_interaction_energies
+end subroutine collect_interaction_energy
 
 
 !> Compute extended energy-based features, empty for now
