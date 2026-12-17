@@ -33,14 +33,13 @@ module tblite_container_list
 
 
    !> Wrapped container type for creation of lists
-   type :: container_node
+   type, public :: container_node
       !> Actual interaction container
       class(container_type), allocatable :: raw
    end type container_node
 
    !> List of interaction containers
    type, public, extends(container_type) :: container_list
-      private
       !> Number of stored containers
       integer :: nc = 0
       !> Raw list of interaction containers

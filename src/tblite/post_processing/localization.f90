@@ -19,7 +19,6 @@
 module tblite_post_processing_localization
    use mctc_env, only : wp, error_type, fatal_error
    use mctc_io, only : structure_type
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
@@ -29,6 +28,7 @@ module tblite_post_processing_localization
       & localization_method, fosterboys_localization_type, &
       & new_fosterboys_localization, get_orbital_centers
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -77,7 +77,7 @@ subroutine new_orbital_localization(self, error, method_id)
 end subroutine new_orbital_localization
 
 
-subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
+subroutine compute(self, mol, wfn, ints, calc, cache, accuracy, ctx, timer, &
    & prlevel, dict)
    !> Instance of the orbital localization post-processing
    class(orbital_localization), intent(in) :: self
@@ -89,8 +89,8 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
    type(integral_type), intent(in) :: ints
    !> Calculator instance
    type(xtb_calculator), intent(in) :: calc
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
    !> Accuracy for computation
    real(wp), intent(in) :: accuracy
    !> Context container for writing to stdout

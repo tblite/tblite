@@ -19,7 +19,6 @@
 module tblite_post_processing_list
    use mctc_env, only : wp, error_type, fatal_error
    use mctc_io, only : structure_type
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
@@ -36,6 +35,7 @@ module tblite_post_processing_list
    use tblite_toml, only : toml_error, toml_parse, toml_table, get_value
    use tblite_wavefunction_localization, only : get_localization_id
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -101,7 +101,7 @@ subroutine print_timer(self, timer, prlevel, ctx)
    end do
 end subroutine print_timer
 
-subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
+subroutine compute(self, mol, wfn, ints, calc, cache, accuracy, ctx, timer, &
    & prlevel, results)
    !> Instance of the post-processing list
    class(post_processing_list), intent(in) :: self
@@ -113,12 +113,12 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
    type(integral_type), intent(in) :: ints
    !> Calculator instance
    type(xtb_calculator), intent(in) :: calc
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
    !> Accuracy for computation
    real(wp), intent(in) :: accuracy
    !> Context container for writing to stdout
    type(context_type), intent(inout) :: ctx
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
    !> Timer instance
    type(timer_type), intent(inout) :: timer
    !> Print level
@@ -129,7 +129,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
    integer :: ipp
 
    do ipp = 1, self%npp
-      call self%list(ipp)%pproc%compute(mol, wfn, ints, calc, caches, accuracy, &
+      call self%list(ipp)%pproc%compute(mol, wfn, ints, calc, cache, accuracy, &
          & ctx, timer, prlevel, results%dict)
    end do
 

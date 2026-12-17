@@ -20,7 +20,6 @@ module tblite_post_processing_wbo
    use mctc_env, only : wp, error_type
    use mctc_io, only : structure_type
    use tblite_basis_type, only : basis_type
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
@@ -31,6 +30,7 @@ module tblite_post_processing_wbo
    use tblite_wavefunction_mulliken, only : get_mayer_bond_orders, contract_mayer_columns
    use tblite_wavefunction_spin, only : updown_to_magnet
    use tblite_wavefunction_type, only : wavefunction_type, get_density_matrix
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -59,7 +59,7 @@ subroutine new_wiberg_bond_orders(self)
 
 end subroutine new_wiberg_bond_orders
 
-subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
+subroutine compute(self, mol, wfn, ints, calc, cache, accuracy, ctx, timer, &
    & prlevel, dict)
    !> Instance of the Wiberg-Mayer bond order post-processing
    class(wiberg_bond_orders),intent(in) :: self
@@ -71,8 +71,8 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
    type(integral_type), intent(in) :: ints
    !> Calculator instance
    type(xtb_calculator), intent(in) :: calc
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
    !> Accuracy for computation
    real(wp), intent(in) :: accuracy
    !> Context container for writing to stdout

@@ -18,6 +18,7 @@ set(dir "${CMAKE_CURRENT_SOURCE_DIR}")
 
 list(
   APPEND srcs
+  "${dir}/cache.f90"
   "${dir}/calculator.f90"
   "${dir}/coulomb.f90"
   "${dir}/gfn1.f90"

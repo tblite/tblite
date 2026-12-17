@@ -25,7 +25,6 @@ module test_partition
    use tblite_adjlist, only : adjacency_list, new_adjacency_list
    use tblite_basis_type, only : get_cutoff
    use tblite_container, only : container_cache, container_type
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_coulomb_cache, only : coulomb_cache
    use tblite_cutoff, only : get_lattice_points
@@ -46,6 +45,7 @@ module test_partition
    use tblite_wavefunction_mulliken, only : get_mulliken_shell_charges, &
       & get_mulliken_atomic_multipoles, get_mayer_bond_orders
    use tblite_wignerseitz, only : wignerseitz_cell, new_wignerseitz_cell, get_wignerseitz_weights
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    use tblite_xtb_gfn1, only : new_gfn1_calculator
    use tblite_xtb_gfn2, only : new_gfn2_calculator
@@ -514,7 +514,7 @@ subroutine test_post_processing(error)
    type(results_type) :: res
    type(post_processing_list) :: pproc
    type(integral_type) :: ints
-   type(cache_list) :: caches
+   type(xtb_cache) :: cache
    type(timer_type) :: timer
    character(len=:), allocatable :: label
 
@@ -535,7 +535,7 @@ subroutine test_post_processing(error)
    ! Call post-processing directly: the SCF driver rejects an unreduced
    ! partition before it reaches the independent xTB-ML restriction.
    allocate(res%dict)
-   call pproc%compute(mol, wfn, ints, calc, caches, 1.0_wp, ctx, timer, 0, res)
+   call pproc%compute(mol, wfn, ints, calc, cache, 1.0_wp, ctx, timer, 0, res)
 
    if (.not.ctx%failed()) then
       call test_failed(error, "Post-processing of a distributed calculation was allowed")
