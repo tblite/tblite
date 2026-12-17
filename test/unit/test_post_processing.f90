@@ -425,8 +425,8 @@ subroutine test_molecular_quadrupole_tensor(error)
    call get_molecular_quadrupole_moment(mol, qat, dpat, qpat, qpmom)
    if (any(abs(qpmom - expected) > thr)) then
       call test_failed(error, "Molecular quadrupole moment does not match")
-      print '(6es21.13)', qpmom
-      print '(6es21.13)', expected
+      print "(6es21.13)", qpmom
+      print "(6es21.13)", expected
       return
    end if
 
