@@ -68,7 +68,7 @@ module tblite_post_processing_xtbml
       procedure :: print_timer
    end type xtbml_type
 
-   character(len=*), parameter :: label = "  xtbml features:"
+   character(len=*), parameter :: label = "xtbml features:"
 
 contains
 
@@ -267,9 +267,9 @@ pure function info(self, verbosity, indent) result(str)
    character(len=:), allocatable :: category_indent
 
    if (allocated(self%label)) then
-      str = self%label
+      str = indent // self%label
    else
-      str = "Unknown"
+      str = indent // "Unknown"
    end if
 
    category_indent = indent // " * "
