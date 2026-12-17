@@ -19,7 +19,6 @@ module tblite_post_processing_xtbml_geometry
    use mctc_env, only : wp, error_type
    use mctc_io, only : structure_type
    use mctc_ncoord, only : ncoord_type, new_ncoord, cn_count
-   use tblite_container_list, only : cache_list
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
    use tblite_output_format, only : format_string
@@ -27,6 +26,7 @@ module tblite_post_processing_xtbml_geometry
    use tblite_post_processing_xtbml_convolution, only : xtbml_convolution
    use tblite_post_processing_xtbml_features, only : xtbml_feature_type
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -64,7 +64,7 @@ subroutine new_xtbml_geometry_features(self, mol, error)
 end subroutine new_xtbml_geometry_features
 
 
-subroutine compute_features(self, mol, wfn, ints, calc, caches, mlcache, &
+subroutine compute_features(self, mol, wfn, ints, calc, cache, mlcache, &
    & dict, n_features, error)
    !> Instance of the xTB-ML geometry features
    class(xtbml_geometry_features), intent(in) :: self
@@ -76,8 +76,8 @@ subroutine compute_features(self, mol, wfn, ints, calc, caches, mlcache, &
    type(integral_type), intent(in) :: ints
    !> Single-point calculator
    type(xtb_calculator), intent(in) :: calc
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
    !> Cache for xTB-ML features
    type(xtbml_cache), intent(inout) :: mlcache
    !> Dictionary for storing results
@@ -101,7 +101,7 @@ subroutine compute_features(self, mol, wfn, ints, calc, caches, mlcache, &
 end subroutine compute_features
 
 
-subroutine compute_extended(self, mol, wfn, ints, calc, caches, mlcache, &
+subroutine compute_extended(self, mol, wfn, ints, calc, cache, mlcache, &
    & convolution, dict, n_features, error)
    !> Instance of the xTB-ML geometry features
    class(xtbml_geometry_features), intent(in) :: self
@@ -113,8 +113,8 @@ subroutine compute_extended(self, mol, wfn, ints, calc, caches, mlcache, &
    type(integral_type), intent(in) :: ints
    !> Single-point calculator
    type(xtb_calculator), intent(in) :: calc
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
    !> Cache for xTB-ML features
    type(xtbml_cache), intent(inout) :: mlcache
    !> Convolution container

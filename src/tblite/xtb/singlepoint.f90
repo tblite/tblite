@@ -23,11 +23,9 @@
 module tblite_xtb_singlepoint
    use mctc_env, only : wp, error_type, fatal_error, get_variable
    use mctc_io, only : structure_type
-   use tblite_adjlist, only : adjacency_list, new_adjacency_list
+   use tblite_adjlist, only : new_adjacency_list
    use tblite_basis_type, only : get_cutoff, basis_type
    use tblite_blas, only : gemv
-   use tblite_container, only : container_cache
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type, escape
    use tblite_cutoff, only : get_lattice_points
    use tblite_integral_type, only : integral_type, new_integral
@@ -36,7 +34,6 @@ module tblite_xtb_singlepoint
       & mpi_expand_matrix, mpi_expand_integrals
    use tblite_output_format, only : format_string
    use tblite_post_processing_list, only : post_processing_list
-   use tblite_post_processing_type, only : collect_containers_caches
    use tblite_results, only : results_type
    use tblite_scf, only : mixer_type, new_mixer, scf_info, next_scf, &
       & get_mixer_dimension, potential_type, new_potential
@@ -46,6 +43,7 @@ module tblite_xtb_singlepoint
    use tblite_wavefunction, only : wavefunction_type, get_density_matrix, &
       & get_alpha_beta_occupation, &
       & magnet_to_updown, updown_to_magnet
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    use tblite_xtb_h0, only : get_selfenergy, get_hamiltonian, get_occupation, &
       & get_hamiltonian_gradient
@@ -99,24 +97,21 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
    logical :: grad, converged, econverged, pconverged, tconverged
    integer :: prlevel
-   real(wp) :: econv, pconv, cutoff, elast, nel, target_kt, elevated_kt, anneal_fraction
+   real(wp) :: econv, pconv, elast, nel, target_kt, elevated_kt, anneal_fraction
    real(wp) :: pnorm
    real(wp) :: energy_parts(4)
    integer :: anneal_hold, anneal_steps
    integer, parameter :: default_anneal_hold = 50, default_anneal_steps = 50
    real(wp), allocatable :: energies(:), edisp(:), erep(:), exbond(:), eint(:), eelec(:)
-   real(wp), allocatable :: cn(:), dcndr(:, :, :), dcndL(:, :, :), dEdcn(:)
-   real(wp), allocatable :: selfenergy(:), dsedcn(:), lattr(:, :), wdensity(:, :, :)
+   real(wp), allocatable :: dEdcn(:), wdensity(:, :, :)
    type(integral_type) :: ints
    type(potential_type) :: pot
-   type(container_cache), allocatable :: ccache, dcache, icache, hcache, rcache
+   type(xtb_cache) :: cache
    class(mixer_type), allocatable :: mixer
    type(timer_type) :: timer
    type(error_type), allocatable :: error
    type(scf_info) :: info
    class(solver_type), allocatable :: solver
-   type(adjacency_list) :: list
-   type(cache_list), allocatable :: caches
 
    integer :: iscf, spin
    integer, allocatable :: columns(:)
@@ -177,36 +172,32 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
    if (allocated(calc%halogen)) then
       call timer%push("halogen")
-      allocate(hcache)
-      call calc%halogen%update(mol, hcache)
-      call calc%halogen%get_engrad(mol, hcache, exbond, gradient, sigma)
+      call calc%halogen%update(mol, cache%hcache)
+      call calc%halogen%get_engrad(mol, cache%hcache, exbond, gradient, sigma)
       energies(:) = energies + exbond
       call timer%pop
    end if
 
    if (allocated(calc%repulsion)) then
       call timer%push("repulsion")
-      allocate(rcache)
-      call calc%repulsion%update(mol, rcache)
-      call calc%repulsion%get_engrad(mol, rcache, erep, gradient, sigma)
+      call calc%repulsion%update(mol, cache%rcache)
+      call calc%repulsion%get_engrad(mol, cache%rcache, erep, gradient, sigma)
       energies(:) = energies + erep
       call timer%pop
    end if
 
    if (allocated(calc%dispersion)) then
       call timer%push("dispersion")
-      allocate(dcache)
-      call calc%dispersion%update(mol, dcache)
-      call calc%dispersion%get_engrad(mol, dcache, edisp, gradient, sigma)
+      call calc%dispersion%update(mol, cache%dcache)
+      call calc%dispersion%get_engrad(mol, cache%dcache, edisp, gradient, sigma)
       energies(:) = energies + edisp
       call timer%pop
    end if
 
    if (allocated(calc%interactions)) then
       call timer%push("interactions")
-      allocate(icache)
-      call calc%interactions%update(mol, icache)
-      call calc%interactions%get_engrad(mol, icache, eint, gradient, sigma)
+      call calc%interactions%update(mol, cache%icache)
+      call calc%interactions%get_engrad(mol, cache%icache, eint, gradient, sigma)
       energies(:) = energies + eint
       call timer%pop
    end if
@@ -239,9 +230,8 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
    call new_potential(pot, mol, calc%bas, wfn%nspin)
    if (allocated(calc%coulomb)) then
-      allocate(ccache)
       call timer%push("coulomb")
-      call calc%coulomb%update(mol, ccache)
+      call calc%coulomb%update(mol, cache%ccache)
       call timer%pop
    end if
 
@@ -251,29 +241,31 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
    call timer%push("hamiltonian")
    if (allocated(calc%ncoord)) then
-      allocate(cn(mol%nat))
+      allocate(cache%cn(mol%nat))
       if (grad) then
-         allocate(dcndr(3, mol%nat, mol%nat), dcndL(3, 3, mol%nat))
+         allocate(cache%dcndr(3, mol%nat, mol%nat), cache%dcndL(3, 3, mol%nat))
       end if
-      call calc%ncoord%get_cn(mol, cn, dcndr, dcndL)
+      call calc%ncoord%get_cn(mol, cache%cn, cache%dcndr, cache%dcndL)
    end if
 
-   allocate(selfenergy(calc%bas%nsh), dsedcn(calc%bas%nsh))
-   call get_selfenergy(calc%h0, mol%id, calc%bas%ish_at, calc%bas%nsh_id, cn=cn, &
-      & selfenergy=selfenergy, dsedcn=dsedcn)
+   allocate(cache%selfenergy(calc%bas%nsh), cache%dsedcn(calc%bas%nsh))
+   call get_selfenergy(calc%h0, mol%id, calc%bas%ish_at, calc%bas%nsh_id, &
+      & cn=cache%cn, selfenergy=cache%selfenergy, dsedcn=cache%dsedcn)
 
-   cutoff = get_cutoff(calc%bas, accuracy)
-   call get_lattice_points(mol%periodic, mol%lattice, cutoff, lattr)
-   call new_adjacency_list(list, mol, lattr, cutoff)
+   cache%cutoff = get_cutoff(calc%bas, accuracy)
+   call get_lattice_points(mol%periodic, mol%lattice, cache%cutoff, cache%lattr)
+   call new_adjacency_list(cache%list, mol, cache%lattr, cache%cutoff)
 
    if (prlevel > 1) then
-      call ctx%message(label_cutoff // format_string(cutoff, real_format) // " bohr")
+      call ctx%message(label_cutoff // format_string(cache%cutoff, real_format) &
+         & // " bohr")
       call ctx%message("")
    end if
 
    call new_integral(ints, calc%bas%nao, columns)
-   call get_hamiltonian(mol, lattr, list, calc%bas, calc%h0, selfenergy, &
-      & ints%overlap, ints%dipole, ints%quadrupole, ints%hamiltonian, calc%partition, columns)
+   call get_hamiltonian(mol, cache%lattr, cache%list, calc%bas, calc%h0, &
+      & cache%selfenergy, ints%overlap, ints%dipole, ints%quadrupole, &
+      & ints%hamiltonian, calc%partition, columns)
 
    if (.not.ints%local) call mpi_allreduce_sum(error, ints, ctx%comm)
    if (allocated(error)) then
@@ -336,7 +328,7 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
       end if
       call next_scf(iscf, mol, calc%bas, wfn, solver, mixer, info, &
          & calc%coulomb, calc%dispersion, calc%interactions, ints, pot, &
-         & ccache, dcache, icache, eelec, error, comm=ctx%comm)
+         & cache, eelec, error, comm=ctx%comm)
       econverged = abs(sum(eelec) - elast) < econv
       pnorm = mixer%get_error()
       pconverged = pnorm < pconv
@@ -386,19 +378,19 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
    if (grad) then
       if (allocated(calc%coulomb)) then
          call timer%push("coulomb")
-         call calc%coulomb%get_gradient(mol, ccache, wfn, gradient, sigma)
+         call calc%coulomb%get_gradient(mol, cache%ccache, wfn, gradient, sigma)
          call timer%pop
       end if
 
       if (allocated(calc%dispersion)) then
          call timer%push("dispersion")
-         call calc%dispersion%get_gradient(mol, dcache, wfn, gradient, sigma)
+         call calc%dispersion%get_gradient(mol, cache%dcache, wfn, gradient, sigma)
          call timer%pop
       end if
 
       if (allocated(calc%interactions)) then
          call timer%push("interactions")
-         call calc%interactions%get_gradient(mol, icache, wfn, gradient, sigma)
+         call calc%interactions%get_gradient(mol, cache%icache, wfn, gradient, sigma)
          call timer%pop
       end if
 
@@ -416,16 +408,17 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
       end if
       call updown_to_magnet(wfn%density)
       call updown_to_magnet(wdensity)
-      call get_hamiltonian_gradient(mol, lattr, list, calc%bas, calc%h0, selfenergy, &
-         & dsedcn, pot, wfn%density, wdensity, dEdcn, gradient, sigma, calc%partition, columns)
+      call get_hamiltonian_gradient(mol, cache%lattr, cache%list, calc%bas, &
+         & calc%h0, cache%selfenergy, cache%dsedcn, pot, wfn%density, wdensity, &
+         & dEdcn, gradient, sigma, calc%partition, columns)
       call magnet_to_updown(wfn%density)
       deallocate(wdensity)
 
-      if (allocated(dcndr)) then
-         call gemv(dcndr, dEdcn, gradient, beta=1.0_wp)
+      if (allocated(cache%dcndr)) then
+         call gemv(cache%dcndr, dEdcn, gradient, beta=1.0_wp)
       end if
-      if (allocated(dcndL)) then
-         call gemv(dcndL, dEdcn, sigma, beta=1.0_wp)
+      if (allocated(cache%dcndL)) then
+         call gemv(cache%dcndL, dEdcn, sigma, beta=1.0_wp)
       end if
       call timer%pop
 
@@ -458,12 +451,9 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
    if (present(post_process) .and. present(results)) then
       call timer%push("post processing")
-      allocate(caches)
-      call collect_containers_caches(rcache, ccache, hcache, dcache, icache, calc, caches)
       allocate(results%dict)
-      call post_process%compute(mol, wfn, ints, calc, caches, accuracy, ctx, &
+      call post_process%compute(mol, wfn, ints, calc, cache, accuracy, ctx, &
          & timer, prlevel, results)
-      deallocate(caches)
       call timer%pop()
       call ctx%sync_error()
       if (ctx%failed()) return

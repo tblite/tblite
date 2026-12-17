@@ -6,20 +6,24 @@ module test_xtbml
    use mctc_io, only : structure_type
    use mctc_io_convert, only : aatoau
    use mctc_io_structure, only : new
+   use mstore, only : get_structure
    use tblite_basis_type, only : basis_type
    use tblite_blas, only : gemm
-   use tblite_container, only : container_type
+   use tblite_container, only : container_type, container_list
    use tblite_context_type, only : context_type
    use tblite_data_spin, only : get_spin_constant
    use tblite_double_dictionary, only : double_dictionary_type
+   use tblite_external_field, only : electric_field
    use tblite_features, only : get_tblite_feature
    use tblite_integral_type, only : integral_type
    use tblite_param_post_processing, only : post_processing_record_list, &
       & post_processing_record, xtbml_record
    use tblite_post_processing_list, only : add_post_processing, post_processing_list
    use tblite_results, only : results_type
-   use tblite_solvation, only : alpb_input, solvent_data, alpb_solvation, new_alpb, born_kernel, get_solvent_data, &
-      & ddx_input, ddx_solvation, new_ddx, ddx_solvation_model
+   use tblite_solvation, only : alpb_input, cds_input, shift_input, solvation_input, &
+      & solvation_type, solvent_data, alpb_solvation, new_alpb, born_kernel, &
+      & get_solvent_data, ddx_input, ddx_solvation, new_ddx, ddx_solvation_model, &
+      & new_solvation, new_solvation_cds, new_solvation_shift, solution_state
    use tblite_spin, only : spin_polarization, new_spin_polarization
    use tblite_toml, only : toml_table, add_table, set_value, toml_key, get_value, &
       & toml_array, add_array
@@ -50,6 +54,7 @@ subroutine collect_xtbml(testsuite)
       new_unittest("xtbml-qp-dipm-benzene-high-a", test_qp_shell_benz_high_a),&
       new_unittest("xtbml-energy-sum-up-gfn2", test_energy_sum_up_gfn2),&
       new_unittest("xtbml-energy-sum-up-gfn1", test_energy_sum_up_gfn1),&
+      new_unittest("xtbml-energy-interactions", test_energy_interactions),&
       new_unittest("xtbml-rot", test_rotation_co2),&
       new_unittest("xtbml-translation", test_translation_co2),&
       new_unittest("xtbml-orbital-energy", test_orbital_energy_ref),&
@@ -1112,6 +1117,14 @@ subroutine test_energy_sum_up_gfn2(error)
       write(*,*) "diff:"
       print"(3es21.14)", abs(sum_energy-energy)
    end if
+   if (allocated(error)) return
+
+   call check(error, res%dict%get_index("E_solv_elec") > 0)
+   if (allocated(error)) return
+   call check(error, res%dict%get_index("E_spin") > 0)
+   if (allocated(error)) return
+   call check(error, res%dict%get_index("E_ts") > 0)
+   if (allocated(error)) return
 
    call res%dict%remove_entry("E_tot")
    call res%dict%remove_entry("w_tot")
@@ -1207,6 +1220,12 @@ subroutine test_energy_sum_up_gfn1(error)
       write(*,*) "diff:"
       print"(3es21.14)", abs(sum_energy-energy)
    end if
+   if (allocated(error)) return
+
+   call check(error, res%dict%get_index("E_solv_elec") > 0)
+   if (allocated(error)) return
+   call check(error, res%dict%get_index("E_ts") > 0)
+   if (allocated(error)) return
 
    call res%dict%remove_entry("E_tot")
    call res%dict%remove_entry("w_tot")
@@ -1226,6 +1245,201 @@ subroutine test_energy_sum_up_gfn1(error)
    end if
 
 end subroutine test_energy_sum_up_gfn1
+
+
+!> Verify separated solvation, spin, electric field, and entropy energy slots
+subroutine test_energy_interactions(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   real(wp), parameter :: kt_high = 5000.0_wp * 3.166808578545117e-06_wp
+   character(len=12), parameter :: required_keys(*) = [ &
+      & "E_eht       ", "E_ts        ", "E_rep       ", "E_ies_ixc   ", &
+      & "E_axc       ", "E_aes       ", "E_disp2     ", "E_disp3     ", &
+      & "E_solv_elec ", "E_solv_sasa ", "E_solv_hb   ", "E_solv_shift", &
+      & "E_spin      ", "E_efield    "]
+   character(len=12), parameter :: nonzero_keys(*) = [ &
+      & "E_ts        ", "E_solv_elec ", "E_solv_sasa ", "E_solv_hb   ", &
+      & "E_solv_shift", "E_spin      ", "E_efield    "]
+
+   type(context_type) :: ctx
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc_flat, calc_nested
+   type(wavefunction_type) :: wfn_flat, wfn_nested
+   type(results_type) :: res_flat, res_nested
+   type(post_processing_list) :: pproc
+   type(post_processing_record_list) :: pparam
+   type(xtbml_record), allocatable :: xtbml_param
+   class(post_processing_record), allocatable :: tmp_record
+   type(solvation_input) :: solv_inp
+   type(solvent_data) :: solvent
+   real(wp) :: energy_flat, energy_nested, sum_energy
+   real(wp), allocatable :: vals_flat(:), vals_nested(:)
+   integer :: ik
+
+   call get_structure(mol, "ICE10", "gas")
+   mol%charge = 1.0_wp
+   mol%uhf = 1
+
+   call new_gfn2_calculator(calc_flat, mol, error)
+   if (allocated(error)) return
+
+   call new_gfn2_calculator(calc_nested, mol, error)
+   if (allocated(error)) return
+
+   solvent = get_solvent_data("water")
+   solv_inp%alpb = alpb_input(solvent%eps, solvent=solvent%solvent, &
+      & kernel=born_kernel%p16, alpb=.true.)
+   solv_inp%cds = cds_input(alpb=.true., solvent=solvent%solvent)
+   solv_inp%shift = shift_input(alpb=.true., solvent=solvent%solvent, &
+      & state=solution_state%bar1mol)
+
+   ! Flat layout: push solvation, spin polarization, and electric field directly
+   block
+      class(container_type), allocatable :: cont
+      class(solvation_type), allocatable :: solv
+      type(spin_polarization), allocatable :: spin
+      real(wp), allocatable :: wll(:, :, :)
+
+      call new_solvation(solv, mol, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call calc_flat%push_back(cont)
+
+      call new_solvation_cds(solv, mol, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call calc_flat%push_back(cont)
+
+      call new_solvation_shift(solv, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call calc_flat%push_back(cont)
+
+      allocate(spin)
+      call get_spin_constants(wll, mol, calc_flat%bas)
+      call new_spin_polarization(spin, mol, wll, calc_flat%bas%nsh_id)
+      call move_alloc(spin, cont)
+      call calc_flat%push_back(cont)
+
+      cont = electric_field([0.01_wp, -0.02_wp, 0.03_wp])
+      call calc_flat%push_back(cont)
+   end block
+
+   ! Nested container_list layout (as built by the C/Python solvation API)
+   block
+      type(container_list), allocatable :: solv_list
+      class(container_type), allocatable :: cont
+      class(solvation_type), allocatable :: solv
+      type(spin_polarization), allocatable :: spin
+      real(wp), allocatable :: wll(:, :, :)
+
+      allocate(solv_list)
+      call new_solvation(solv, mol, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call solv_list%push_back(cont)
+
+      call new_solvation_cds(solv, mol, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call solv_list%push_back(cont)
+
+      call new_solvation_shift(solv, solv_inp, error, "gfn2")
+      if (allocated(error)) return
+      call move_alloc(solv, cont)
+      call solv_list%push_back(cont)
+
+      call move_alloc(solv_list, cont)
+      call calc_nested%push_back(cont)
+
+      allocate(spin)
+      call get_spin_constants(wll, mol, calc_nested%bas)
+      call new_spin_polarization(spin, mol, wll, calc_nested%bas%nsh_id)
+      call move_alloc(spin, cont)
+      call calc_nested%push_back(cont)
+
+      cont = electric_field([0.01_wp, -0.02_wp, 0.03_wp])
+      call calc_nested%push_back(cont)
+   end block
+
+   allocate(xtbml_param)
+   xtbml_param%xtbml_energy = .true.
+   call move_alloc(xtbml_param, tmp_record)
+   call pparam%push(tmp_record)
+   call add_post_processing(pproc, mol, pparam, error)
+   if (allocated(error)) return
+
+   call new_wavefunction(wfn_flat, mol%nat, calc_flat%bas%nsh, &
+      & calc_flat%bas%nao, 2, kt_high)
+   call xtb_singlepoint(ctx, mol, calc_flat, wfn_flat, acc, energy_flat, &
+      & verbosity=0, results=res_flat, post_process=pproc)
+   if (ctx%failed()) then
+      call ctx%get_error(error)
+      return
+   end if
+
+   call new_wavefunction(wfn_nested, mol%nat, calc_nested%bas%nsh, &
+      & calc_nested%bas%nao, 2, kt_high)
+   call xtb_singlepoint(ctx, mol, calc_nested, wfn_nested, acc, energy_nested, &
+      & verbosity=0, results=res_nested, post_process=pproc)
+   if (ctx%failed()) then
+      call ctx%get_error(error)
+      return
+   end if
+
+   call check(error, energy_flat, energy_nested, thr=thr)
+   if (allocated(error)) return
+
+   ! Every disentangled energy slot must exist and match between flat and nested
+   do ik = 1, size(required_keys)
+      call check(error, res_flat%dict%get_index(trim(required_keys(ik))) > 0, &
+         & "Missing energy key: "//trim(required_keys(ik)))
+      if (allocated(error)) return
+
+      call res_flat%dict%get_entry(trim(required_keys(ik)), vals_flat)
+      call res_nested%dict%get_entry(trim(required_keys(ik)), vals_nested)
+      call check(error, allocated(vals_nested), &
+         & "Missing nested energy key: "//trim(required_keys(ik)))
+      if (allocated(error)) return
+
+      if (any(abs(vals_flat - vals_nested) > thr)) then
+         call test_failed(error, "Mismatch between flat and nested key: " &
+            & //trim(required_keys(ik)))
+         return
+      end if
+      deallocate(vals_flat, vals_nested)
+   end do
+
+   ! Entropy, solvation parts, spin polarization, and electric field must be active
+   do ik = 1, size(nonzero_keys)
+      call res_flat%dict%get_entry(trim(nonzero_keys(ik)), vals_flat)
+      call check(error, abs(sum(vals_flat)) > thr, &
+         & "Expected non-zero contribution for: "//trim(nonzero_keys(ik)))
+      if (allocated(error)) return
+      deallocate(vals_flat)
+   end do
+
+   call res_flat%dict%get_entry("E_tot", vals_flat)
+   call check(error, sum(vals_flat), energy_flat, thr=thr)
+   if (allocated(error)) return
+   deallocate(vals_flat)
+
+   call res_flat%dict%remove_entry("E_tot")
+   call res_flat%dict%remove_entry("w_tot")
+   call res_flat%dict%remove_entry("n_features")
+
+   sum_energy = 0.0_wp
+   do ik = 1, res_flat%dict%get_n_entries()
+      call res_flat%dict%get_entry(ik, vals_flat)
+      sum_energy = sum_energy + sum(vals_flat)
+      deallocate(vals_flat)
+   end do
+   call check(error, sum_energy, energy_flat, thr=thr)
+
+end subroutine test_energy_interactions
+
 
 subroutine test_high_spin(error)
 
