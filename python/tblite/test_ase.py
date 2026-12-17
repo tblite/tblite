@@ -388,3 +388,29 @@ def test_solvation_gfn2_xtb_gb():
 
     atoms.calc.set(gb_solvation=(7.0, "still"))
     assert approx(atoms.get_potential_energy(), abs=thr) == -773.8038793721613
+
+
+@pytest.mark.skipif(ase is None, reason="requires ase")
+@pytest.mark.parametrize("field_type", [list, np.array], ids=["list", "array"])
+def test_electric_field_gfn2_xtb(field_type):
+    """Test GFN2-xTB in a uniform electric field given in V/Angstrom"""
+    thr = 1.0e-6
+
+    atoms = Atoms(
+        symbols="OH2",
+        positions=np.array(
+            [
+                [+0.000000, +0.000000, +0.119262],
+                [+0.000000, +0.763239, -0.477047],
+                [+0.000000, -0.763239, -0.477047],
+            ]
+        ),
+    )
+    energy = -5.0380405222718 * ase.units.Hartree
+
+    atoms.calc = TBLite(
+        method="GFN2-xTB",
+        accuracy=0.01,
+        electric_field=field_type([0.5, -1.0, 2.0]),
+    )
+    assert approx(atoms.get_potential_energy(), abs=thr) == energy

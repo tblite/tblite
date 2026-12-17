@@ -940,6 +940,29 @@ def test_numbers():
     assert res.get("energy") == approx(-3.763120637211, abs=THR)
 
 
+def test_electric_field_array_like():
+    """The electric field can be given as list, tuple or numpy array"""
+    numbers, positions = get_ala("xab")
+    field = [0.002, -0.004, 0.006]
+
+    def get_energy(efield):
+        calc = Calculator("GFN2-xTB", numbers, positions)
+        calc.set("verbosity", 0)
+        calc.add("electric-field", efield)
+        return calc.singlepoint().get("energy")
+
+    energy = get_energy(field)
+    assert get_energy(tuple(field)) == approx(energy, abs=THR)
+    assert get_energy(np.array(field)) == approx(energy, abs=THR)
+    assert get_energy(np.array(field, dtype=np.float32)) == approx(energy, abs=THR)
+
+    calc = Calculator("GFN2-xTB", numbers, positions)
+    with raises(TBLiteValueError, match="three components"):
+        calc.add("electric-field", np.zeros(2))
+    with raises(TBLiteValueError, match="three components"):
+        calc.add("electric-field", np.zeros((1, 3)))
+
+
 def test_spin_polarized_restart():
     # Use a small open-shell system (e.g., NO) in Bohr
     numbers = np.array([7, 8], dtype=np.int32)

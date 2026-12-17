@@ -899,7 +899,12 @@ def _delete_container(cont) -> None:
 
 def new_electric_field(ctx, mol, calc, efield):
     """Create new tblite electric field object"""
-    return lib.tblite_new_electric_field(efield)
+    _efield = np.ascontiguousarray(efield, dtype=np.float64)
+    if _efield.shape != (3,):
+        raise TBLiteValueError(
+            f"Electric field must have three components, got shape {_efield.shape}"
+        )
+    return lib.tblite_new_electric_field(ffi.cast("double*", _efield.ctypes.data))
 
 
 _state_enum = {
