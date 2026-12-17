@@ -17,7 +17,7 @@
 !> @file tblite/post_processing/wbo.f90
 !> Implements the calculation of Wiberg-Mayer bond orders as post processing method.
 module tblite_post_processing_wbo
-   use mctc_env, only : wp, error_type
+   use mctc_env, only : wp, error_type, timer_type, format_time
    use mctc_io, only : structure_type
    use tblite_basis_type, only : basis_type
    use tblite_container_list, only : cache_list
@@ -27,7 +27,6 @@ module tblite_post_processing_wbo
    use tblite_mpi_utils, only : mpi_allreduce_sum, mpi_multiply_columns, &
       & mpi_transpose_columns, mpi_density_columns
    use tblite_post_processing_type, only : post_processing_type
-   use tblite_timer, only : timer_type, format_time
    use tblite_wavefunction_mulliken, only : get_mayer_bond_orders, contract_mayer_columns
    use tblite_wavefunction_spin, only : updown_to_magnet
    use tblite_wavefunction_type, only : wavefunction_type, get_density_matrix

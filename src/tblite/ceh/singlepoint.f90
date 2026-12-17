@@ -20,7 +20,7 @@
 
 !> Implementation of the single point calculation for the CEH model
 module tblite_ceh_singlepoint
-   use mctc_env, only : error_type, wp
+   use mctc_env, only : error_type, wp, timer_type, format_time
    use mctc_io, only: structure_type
    use tblite_adjlist, only : adjacency_list, new_adjacency_list
    use tblite_basis_type, only : get_cutoff
@@ -35,7 +35,6 @@ module tblite_ceh_singlepoint
    use tblite_scf_iterator, only: next_density, get_qat_from_qsh
    use tblite_scf_potential, only: new_potential, potential_type, add_pot_to_h1, reduce_potential
    use tblite_scf_solver, only : solver_type
-   use tblite_timer, only : timer_type, format_time
    use tblite_wavefunction_mulliken, only : get_mulliken_shell_charges, &
       & get_mulliken_atomic_multipoles
    use tblite_wavefunction_type, only : wavefunction_type, &

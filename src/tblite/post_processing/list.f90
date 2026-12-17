@@ -17,7 +17,7 @@
 !> @file tblite/post_processing/list.f90
 !> Implements post processing conatiner list, collcting post processing methods.
 module tblite_post_processing_list
-   use mctc_env, only : wp, error_type, fatal_error
+   use mctc_env, only : wp, error_type, fatal_error, timer_type
    use mctc_io, only : structure_type
    use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
@@ -32,7 +32,6 @@ module tblite_post_processing_list
    use tblite_post_processing_wbo, only : new_wiberg_bond_orders, wiberg_bond_orders
    use tblite_post_processing_xtbml, only : xtbml_type, new_xtbml_features
    use tblite_results, only : results_type
-   use tblite_timer, only : timer_type
    use tblite_toml, only : toml_error, toml_parse, toml_table, get_value
    use tblite_wavefunction_localization, only : get_localization_id
    use tblite_wavefunction_type, only : wavefunction_type
