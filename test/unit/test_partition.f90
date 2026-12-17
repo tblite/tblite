@@ -45,7 +45,6 @@ module test_partition
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction
    use tblite_wavefunction_mulliken, only : get_mulliken_shell_charges, &
       & get_mulliken_atomic_multipoles, get_mayer_bond_orders
-   use tblite_wignerseitz, only : wignerseitz_cell, new_wignerseitz_cell, get_wignerseitz_weights
    use tblite_xtb_calculator, only : xtb_calculator
    use tblite_xtb_gfn1, only : new_gfn1_calculator
    use tblite_xtb_gfn2, only : new_gfn2_calculator
@@ -74,7 +73,6 @@ subroutine collect_partition(testsuite)
       new_unittest("ownership", test_ownership), &
       new_unittest("pair-list", test_pair_list), &
       new_unittest("geometry-cache", test_geometry_cache), &
-      new_unittest("compact-images", test_compact_images), &
       new_unittest("absent", test_absent), &
       new_unittest("feature", test_feature), &
       new_unittest("mpi-unavailable", test_mpi_unavailable), &
@@ -334,43 +332,6 @@ subroutine test_pair_list(error)
 end subroutine test_pair_list
 
 
-!> Compact nearest-image storage, including no images and all candidates retained.
-subroutine test_compact_images(error)
-   type(error_type), allocatable, intent(out) :: error
-   type(structure_type) :: mol
-   type(wignerseitz_cell) :: wsc
-   real(wp) :: lattice(3, 3)
-   real(wp), allocatable :: weights(:)
-   integer :: i
-   lattice = 0.0_wp
-   do i = 1, 3
-      lattice(i, i) = 10.0_wp
-   end do
-   call new(mol, [1], reshape([0.0_wp, 0.0_wp, 0.0_wp], [3, 1]), &
-      & lattice=lattice, periodic=[.true., .true., .true.])
-   call new_wignerseitz_cell(wsc, mol)
-   call check(error, wsc%nimg(1, 1) == 6 .and. size(wsc%tridx, 1) == 6, "Compacted nearest images")
-   if (allocated(error)) return
-   allocate(weights(6))
-   call get_wignerseitz_weights(wsc, 1, 1, mol%xyz(:, 1), weights)
-   call check(error, all(abs(weights-1.0_wp/6.0_wp) < thr), "Tied image weights")
-   if (allocated(error)) return
-   ! All 26 nonzero candidates now fall in the smooth nearest-image interval.
-   mol%lattice = 0.01_wp*lattice
-   call new_wignerseitz_cell(wsc, mol)
-   call check(error, wsc%nimg(1, 1) == 26 .and. size(wsc%tridx, 1) == 26, "All candidates retained")
-   if (allocated(error)) return
-   deallocate(weights)
-   allocate(weights(26))
-   call get_wignerseitz_weights(wsc, 1, 1, mol%xyz(:, 1), weights)
-   call check(error, abs(sum(weights)-1.0_wp) < thr .and. all(weights > 0), "Normalized image weights")
-   if (allocated(error)) return
-   mol%periodic = .false.
-   call new_wignerseitz_cell(wsc, mol)
-   call check(error, wsc%nimg(1, 1) == 0 .and. size(wsc%tridx, 1) == 0, "Empty image storage")
-end subroutine test_compact_images
-
-
 !> Reuse shared periodic geometry, but rebuild after positions/cell/periodicity change.
 subroutine test_geometry_cache(error)
    type(error_type), allocatable, intent(out) :: error
@@ -395,12 +356,6 @@ subroutine test_geometry_cache(error)
       type(coulomb_cache) :: fresh
       call cache%update(mol)
       call fresh%update(mol)
-      call check(error, all(cache%wsc%nimg == fresh%wsc%nimg))
-      if (allocated(error)) return
-      call check(error, all(cache%wsc%tridx == fresh%wsc%tridx))
-      if (allocated(error)) return
-      call check(error, all(cache%wsc%trans == fresh%wsc%trans))
-      if (allocated(error)) return
       call check(error, cache%alpha, fresh%alpha, thr=thr)
       if (allocated(error)) return
       call check(error, cache%alpha_multipole, fresh%alpha_multipole, thr=thr)

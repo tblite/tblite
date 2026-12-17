@@ -546,7 +546,8 @@ subroutine new_gfn1_calculator(calc, mol, error, config)
    call add_repulsion(calc, mol)
    call add_dispersion(calc, mol, error, smooth_cutoff=cfg%smooth_cutoff)
    if (allocated(error)) return
-   call add_coulomb(calc, mol)
+   call add_coulomb(calc, mol, error)
+   if (allocated(error)) return
    call add_halogen(calc, mol)
 
    calc%method = "gfn1"
@@ -646,11 +647,13 @@ subroutine add_repulsion(calc, mol)
    call new_repulsion(calc%repulsion, mol, alpha, zeff, rep_kexp, rep_kexp, rep_rexp)
 end subroutine add_repulsion
 
-subroutine add_coulomb(calc, mol)
+subroutine add_coulomb(calc, mol, error)
    !> Instance of the xTB evaluator
    type(xtb_calculator), intent(inout) :: calc
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    real(wp), allocatable :: hardness(:, :), hubbard_derivs(:, :)
    type(effective_coulomb), allocatable :: es2
@@ -659,7 +662,8 @@ subroutine add_coulomb(calc, mol)
    allocate(es2)
    call get_shell_hardness(mol, calc%bas, hardness)
    call new_effective_coulomb(es2, mol, gexp, hardness, harmonic_average, &
-      & calc%bas%nsh_id)
+      & calc%bas%nsh_id, error)
+   if (allocated(error)) return
    call move_alloc(es2, calc%coulomb%es2)
 
    allocate(calc%coulomb%es3)

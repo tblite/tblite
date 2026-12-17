@@ -375,7 +375,8 @@ subroutine add_coulomb(calc, mol, param, irc, error)
             allocate(es2)
             call get_average(param%charge%average, average)
             call new_effective_coulomb(es2, mol, param%charge%gexp, hardness, &
-               & average, calc%bas%nsh_id)
+               & average, calc%bas%nsh_id, error)
+            if (allocated(error)) return
             call move_alloc(es2, calc%coulomb%es2)
          end block
       case(coulomb_kernel%dftb_gamma)
