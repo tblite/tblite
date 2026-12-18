@@ -1968,6 +1968,170 @@ err:
     return 1;
 }
 
+static int
+get_guess_energy(tblite_context ctx,
+                 tblite_structure mol,
+                 tblite_guess guess,
+                 double* efield,
+                 double* energy)
+{
+    tblite_error error = tblite_new_error();
+    tblite_calculator calc = NULL;
+    tblite_container cont = NULL;
+    tblite_result res = tblite_new_result();
+    int stat = 1;
+
+    tblite_xtb_config cfg = { 0.0 };
+    calc = tblite_new_gfn2_calculator(ctx, mol, &cfg);
+    if (!calc)
+        goto done;
+
+    tblite_set_calculator_guess(ctx, calc, guess);
+    if (tblite_check(ctx))
+        goto done;
+
+    if (efield) {
+        cont = tblite_new_electric_field(efield);
+        tblite_calculator_push_back(ctx, calc, &cont);
+        if (tblite_check(ctx))
+            goto done;
+    }
+
+    tblite_get_singlepoint(ctx, mol, calc, res);
+    if (tblite_check(ctx))
+        goto done;
+
+    tblite_get_result_energy(error, res, energy);
+    if (tblite_check(error))
+        goto done;
+
+    stat = 0;
+
+done:
+    tblite_delete(error);
+    tblite_delete(cont);
+    tblite_delete(calc);
+    tblite_delete(res);
+    return stat;
+}
+
+int test_invalid_guess(void)
+{
+    printf("Start test: invalid guess\n");
+    tblite_error error = NULL;
+    tblite_context ctx = NULL;
+    tblite_structure mol = NULL;
+    tblite_calculator calc = NULL;
+
+    error = tblite_new_error();
+    ctx = tblite_new_context();
+
+    mol = get_structure_1(error);
+    if (tblite_check(error))
+        goto err;
+
+    calc = tblite_new_gfn2_calculator(ctx, mol, NULL);
+    if (!calc)
+        goto err;
+
+    tblite_set_calculator_guess(ctx, calc, (tblite_guess)7);
+    if (!tblite_check(ctx))
+        goto unexpected;
+
+    show(ctx);
+
+    tblite_set_calculator_guess(ctx, calc, TBLITE_GUESS_CEH);
+    if (tblite_check(ctx))
+        goto err;
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 0;
+
+unexpected:
+    printf("[Fatal] Unexpected pass for invalid guess\n");
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 1;
+
+err:
+    if (tblite_check(error)) {
+        char message[512];
+        tblite_get_error(error, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    if (tblite_check(ctx)) {
+        char message[512];
+        tblite_get_context_error(ctx, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    return 1;
+}
+
+int test_gfn2_ceh_guess(void)
+{
+    printf("Start test: GFN2-xTB (CEH guess)\n");
+    tblite_error error = NULL;
+    tblite_context ctx = NULL;
+    tblite_structure mol = NULL;
+
+    const double thr = 1.0e-6;
+    double efield[3] = { 0.0, 0.005, 0.01 };
+    double energy;
+
+    error = tblite_new_error();
+    ctx = tblite_new_context();
+
+    mol = get_structure_1(error);
+    if (tblite_check(error))
+        goto err;
+
+    if (get_guess_energy(ctx, mol, TBLITE_GUESS_CEH, NULL, &energy))
+        goto err;
+
+    if (!check(energy, -32.962472007378, thr, "energy error"))
+        goto err;
+
+    if (get_guess_energy(ctx, mol, TBLITE_GUESS_CEH, efield, &energy))
+        goto err;
+
+    if (!check(energy, -32.984038805359, thr, "energy error (electric field)"))
+        goto err;
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    return 0;
+
+err:
+    if (tblite_check(error)) {
+        char message[512];
+        tblite_get_error(error, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    if (tblite_check(ctx)) {
+        char message[512];
+        tblite_get_context_error(ctx, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    return 1;
+}
+
 int test_spgfn1()
 {
     printf("Start test: spGFN1-xTB\n");
@@ -4442,6 +4606,8 @@ int main(void)
     stat += test_ipea1_ch4();
     stat += test_gfn1_co2();
     stat += test_gfn2_convergence();
+    stat += test_gfn2_ceh_guess();
+    stat += test_invalid_guess();
     stat += test_spgfn1();
     stat += test_calc_restart();
     stat += test_callback();
