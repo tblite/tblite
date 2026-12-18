@@ -42,6 +42,8 @@ typedef enum {
    TBLITE_GUESS_EEQ = 1,
    /// Use partial charges with bond-charge corrections from electronegativity equilibration as guess.
    TBLITE_GUESS_EEQBC = 2,
+   /// Use partial charges from the charge extended Hückel (CEH) model as guess.
+   TBLITE_GUESS_CEH = 3,
 } tblite_guess;
 
 /// Available self-consistent-field mixers.

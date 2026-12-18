@@ -83,6 +83,10 @@ subroutine push_back_api(vctx, vcalc, vcont) &
    select type(tcont => cont%ptr)
    type is(spin_polarization)
       calc%nspin = 2
+   type is(electric_field)
+      ! Keep the field available for setting up the CEH guess
+      if (.not.allocated(calc%efield)) allocate(calc%efield(3), source=0.0_wp)
+      calc%efield(:) = calc%efield + tcont%efield
    end select
 
    call calc%ptr%push_back(cont%ptr)
