@@ -32,7 +32,7 @@ module tblite_api_container
    use tblite_container, only : container_type
    use tblite_data_spin, only : get_spin_constant
    use tblite_external_field, only : electric_field
-   use tblite_external_point_charges, only : point_charges, new_xtb_point_charges
+   use tblite_external_point_charges, only : point_charges, new_point_charges
    use tblite_spin, only : spin_polarization, new_spin_polarization
    implicit none
    private
@@ -154,7 +154,7 @@ function new_point_charges_api(vctx, vmol, vcalc, npc, charge, xyz, hardness) &
    end if
 
    allocate(pc)
-   call new_xtb_point_charges(pc, mol%ptr, calc%ptr%bas, calc%ptr%coulomb%es2, &
+   call new_point_charges(pc, mol%ptr, calc%ptr%bas, calc%ptr%coulomb%es2, &
       & charge, xyz, hardness, error)
    if (allocated(error)) then
       call ctx%ptr%set_error(error)

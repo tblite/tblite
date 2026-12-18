@@ -24,7 +24,7 @@ module test_xtb_external
    use tblite_container, only : container_type, container_cache
    use tblite_context_type, only : context_type
    use tblite_external_field, only : electric_field
-   use tblite_external_point_charges, only : point_charges, new_xtb_point_charges
+   use tblite_external_point_charges, only : point_charges, new_point_charges
    use tblite_results, only : results_type
    use tblite_wavefunction_type, only : wavefunction_type, new_wavefunction
    use tblite_xtb_calculator, only : xtb_calculator
@@ -579,7 +579,7 @@ subroutine test_e_pc_mb01(error)
    if (allocated(error)) return
    call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
 
-   call new_xtb_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
       & pc_positions(), pc_hardness(), error)
    if (allocated(error)) return
    cont = pc
@@ -623,7 +623,7 @@ subroutine test_e_pc_mb02(error)
    if (allocated(error)) return
    call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
 
-   call new_xtb_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
       & pc_positions(), pc_hardness(), error)
    if (allocated(error)) return
    cont = pc
@@ -882,7 +882,7 @@ subroutine push_point_charges(calc, mol, pcxyz, error)
    type(point_charges) :: pc
    class(container_type), allocatable :: cont
 
-   call new_xtb_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
       & pcxyz, pc_hardness(), error)
    if (allocated(error)) return
 
