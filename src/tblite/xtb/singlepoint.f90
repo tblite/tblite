@@ -30,6 +30,7 @@ module tblite_xtb_singlepoint
    use tblite_container_list, only : cache_list
    use tblite_context, only : context_type, escape
    use tblite_cutoff, only : get_lattice_points
+   use tblite_external_point_charges, only : get_point_charge_gradient
    use tblite_integral_type, only : integral_type, new_integral
    use tblite_lapack_sygvr, only : sygvr_solver
    use tblite_mpi_utils, only : mpi_allreduce_sum, mpi_sync_error, &
@@ -399,6 +400,9 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
       if (allocated(calc%interactions)) then
          call timer%push("interactions")
          call calc%interactions%get_gradient(mol, icache, wfn, gradient, sigma)
+         if (present(results)) then
+            call get_point_charge_gradient(icache, results%point_charge_gradient)
+         end if
          call timer%pop
       end if
 
@@ -431,6 +435,11 @@ subroutine xtb_singlepoint(ctx, mol, calc, wfn, accuracy, energy, gradient, sigm
 
       call mpi_allreduce_sum(error, gradient, ctx%comm)
       call mpi_allreduce_sum(error, sigma, ctx%comm)
+      if (present(results)) then
+         if (allocated(results%point_charge_gradient)) then
+            call mpi_allreduce_sum(error, results%point_charge_gradient, ctx%comm)
+         end if
+      end if
       if (allocated(error)) then
          call ctx%set_error(error)
          call ctx%delete_solver(solver)

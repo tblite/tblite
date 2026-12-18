@@ -15,6 +15,7 @@
 ! along with tblite.  If not, see <https://www.gnu.org/licenses/>.
 
 module test_xtb_external
+   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
    use mctc_env, only : wp
    use mctc_env_testing, only : new_unittest, unittest_type, error_type, check, &
       & test_failed
@@ -23,10 +24,13 @@ module test_xtb_external
    use tblite_container, only : container_type, container_cache
    use tblite_context_type, only : context_type
    use tblite_external_field, only : electric_field
+   use tblite_external_point_charges, only : point_charges, new_point_charges
+   use tblite_results, only : results_type
    use tblite_wavefunction_type, only : wavefunction_type, new_wavefunction
    use tblite_xtb_calculator, only : xtb_calculator
    use tblite_xtb_gfn1, only : new_gfn1_calculator
    use tblite_xtb_gfn2, only : new_gfn2_calculator
+   use tblite_xtb_ipea1, only : new_ipea1_calculator
    use tblite_xtb_singlepoint, only : xtb_singlepoint
    implicit none
    private
@@ -65,7 +69,13 @@ subroutine collect_xtb_external(testsuite)
       new_unittest("gfn2-empty", test_g_mb06), &
       new_unittest("gfn1-efield-numgrad-il144b", test_g_efield_il144b), &
       new_unittest("gfn2-efield-numgrad-mb08", test_g_efield_mb08), &
-      new_unittest("pop-empty", test_pop_empty) &
+      new_unittest("pop-empty", test_pop_empty), &
+      new_unittest("gfn1-point-charges-mb01", test_e_pc_mb01), &
+      new_unittest("gfn2-point-charges-mb02", test_e_pc_mb02), &
+      new_unittest("gfn1-point-charges-numgrad-mb03", test_g_pc_mb03), &
+      new_unittest("gfn2-point-charges-numgrad-mb04", test_g_pc_mb04), &
+      new_unittest("ipea1-point-charges-numgrad-mb05", test_g_pc_mb05), &
+      new_unittest("ipea1-point-charges-coincident-mb06", test_g_pc_mb06) &
       ]
 
 end subroutine collect_xtb_external
@@ -508,5 +518,391 @@ subroutine test_pop_empty(error)
    call check(error, .not.allocated(cont), "Refilled list was not empty")
 
 end subroutine test_pop_empty
+
+
+!> Charges of the external point charges used in the regression tests
+function pc_charges() result(charge)
+   !> Charge of every point charge
+   real(wp) :: charge(3)
+
+   charge = [0.6_wp, -0.4_wp, 0.3_wp]
+end function pc_charges
+
+
+!> Positions of the external point charges used in the regression tests
+function pc_positions() result(xyz)
+   !> Position of every point charge
+   real(wp) :: xyz(3, 3)
+
+   xyz = reshape([&
+      &  6.00_wp,  1.50_wp, -2.00_wp, &
+      & -4.50_wp,  5.00_wp,  3.50_wp, &
+      &  0.75_wp, -6.25_wp,  4.00_wp], &
+      & [3, 3])
+end function pc_positions
+
+
+!> Chemical hardnesses of the external point charges used in the regression tests
+function pc_hardness() result(hardness)
+   !> Chemical hardness of every point charge
+   real(wp) :: hardness(3)
+
+   hardness = [0.47_wp, 0.58_wp, 0.40_wp]
+end function pc_hardness
+
+
+subroutine test_e_pc_mb01(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(context_type) :: ctx
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+   type(wavefunction_type) :: wfn
+   type(point_charges) :: pc
+   type(results_type) :: res
+   class(container_type), allocatable :: cont
+   real(wp) :: energy
+   real(wp), parameter :: ref(16) = [&
+      & -1.18885129774556E-01_wp, -5.65360026275004E-01_wp, -4.74283360955406E+00_wp, &
+      & -5.37191217167220E-01_wp, -5.19231594160906E+00_wp, -4.58760613454354E-01_wp, &
+      & -5.71221839732545E-01_wp, -4.88607802684574E+00_wp, -3.23274528173243E+00_wp, &
+      & -4.17655893729598E-01_wp, -4.49570084920261E-01_wp, -4.27154542055457E+00_wp, &
+      & -1.40781704812826E+00_wp, -1.47378234559417E+00_wp, -3.29732093783267E+00_wp, &
+      & -1.38676104618836E+00_wp]
+
+   call get_structure(mol, "MB16-43", "01")
+   energy = 0.0_wp
+
+   call new_gfn1_calculator(calc, mol, error)
+   if (allocated(error)) return
+   call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
+
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+      & pc_positions(), pc_hardness(), error)
+   if (allocated(error)) return
+   cont = pc
+   call calc%push_back(cont)
+
+   call xtb_singlepoint(ctx, mol, calc, wfn, acc, energy, verbosity=0, results=res)
+
+   if (any(abs(res%energies - ref) > thr2)) then
+      call test_failed(error, "Atom-resolved energies do not match")
+      print "(3(es21.14,'_wp,'))", res%energies
+   end if
+
+end subroutine test_e_pc_mb01
+
+
+subroutine test_e_pc_mb02(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(context_type) :: ctx
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+   type(wavefunction_type) :: wfn
+   type(point_charges) :: pc
+   type(results_type) :: res
+   class(container_type), allocatable :: cont
+   real(wp) :: energy
+   real(wp), parameter :: ref(16) = [&
+      & -5.37544193719610E-01_wp, -3.38558007502865E+00_wp, -1.15567632513111E+00_wp, &
+      & -4.25956290190076E+00_wp, -5.80070524964797E-01_wp, -3.97590301984228E-01_wp, &
+      & -5.54861251630668E-01_wp, -4.85645191202833E-01_wp, -1.56239120957453E+00_wp, &
+      & -3.95714483896920E-01_wp, -1.21543898405797E+00_wp,  6.22626321917817E-02_wp, &
+      & -4.86531273911902E+00_wp, -5.26301739317258E-01_wp, -5.30643283945113E-01_wp, &
+      & -3.75719446159908E+00_wp]
+
+   call get_structure(mol, "MB16-43", "02")
+   energy = 0.0_wp
+
+   call new_gfn2_calculator(calc, mol, error)
+   if (allocated(error)) return
+   call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
+
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+      & pc_positions(), pc_hardness(), error)
+   if (allocated(error)) return
+   cont = pc
+   call calc%push_back(cont)
+
+   call xtb_singlepoint(ctx, mol, calc, wfn, acc, energy, verbosity=0, results=res)
+
+   if (any(abs(res%energies - ref) > thr2)) then
+      call test_failed(error, "Atom-resolved energies do not match")
+      print "(3(es21.14,'_wp,'))", res%energies
+   end if
+
+end subroutine test_e_pc_mb02
+
+
+subroutine test_g_pc_mb03(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+
+   call get_structure(mol, "MB16-43", "03")
+
+   call new_gfn1_calculator(calc, mol, error)
+   if (allocated(error)) return
+
+   call test_numgrad_pc(mol, calc, pc_positions(), error)
+
+end subroutine test_g_pc_mb03
+
+
+subroutine test_g_pc_mb04(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+
+   call get_structure(mol, "MB16-43", "04")
+
+   call new_gfn2_calculator(calc, mol, error)
+   if (allocated(error)) return
+
+   call test_numgrad_pc(mol, calc, pc_positions(), error)
+
+end subroutine test_g_pc_mb04
+
+
+subroutine test_g_pc_mb05(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+
+   call get_structure(mol, "MB16-43", "05")
+
+   call new_ipea1_calculator(calc, mol, error)
+   if (allocated(error)) return
+
+   call test_numgrad_pc(mol, calc, pc_positions(), error)
+
+end subroutine test_g_pc_mb05
+
+
+!> A point charge on top of an atom has a finite energy, the cusp of the
+!> Mataga-Nishimoto kernel of IPEA1-xTB must not produce infinite derivatives
+subroutine test_g_pc_mb06(error)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(context_type) :: ctx
+   type(structure_type) :: mol
+   type(xtb_calculator) :: calc
+   type(wavefunction_type) :: wfn
+   type(results_type) :: res
+   real(wp) :: energy, xyz(3, 3)
+   real(wp), allocatable :: gradient(:, :), sigma(:, :)
+
+   call get_structure(mol, "MB16-43", "06")
+
+   call new_ipea1_calculator(calc, mol, error)
+   if (allocated(error)) return
+   call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
+
+   xyz = pc_positions()
+   xyz(:, 1) = mol%xyz(:, 1)
+
+   allocate(gradient(3, mol%nat), sigma(3, 3))
+   call push_point_charges(calc, mol, xyz, error)
+   if (allocated(error)) return
+   call xtb_singlepoint(ctx, mol, calc, wfn, acc, energy, gradient, sigma, 0, results=res)
+
+   call check(error, ieee_is_finite(energy), "Energy is not finite")
+   if (allocated(error)) return
+
+   call check(error, all(ieee_is_finite(gradient)), "Molecular gradient is not finite")
+   if (allocated(error)) return
+
+   call check(error, all(ieee_is_finite(res%point_charge_gradient)), &
+      & "Point-charge gradient is not finite")
+
+end subroutine test_g_pc_mb06
+
+
+!> Compare the analytic derivatives of the point-charge interaction with their
+!> numerical counterparts, for the atoms as well as for the point charges
+subroutine test_numgrad_pc(mol, calc, pcxyz, error)
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Calculator instance
+   type(xtb_calculator), intent(inout) :: calc
+
+   !> Positions of the external point charges
+   real(wp), intent(in) :: pcxyz(:, :)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(context_type) :: ctx
+   type(structure_type) :: moli
+   type(wavefunction_type) :: wfn
+   type(results_type) :: res
+   integer :: iat, ic, ipc, npc
+   real(wp) :: energy, er, el
+   real(wp), allocatable :: gradient(:, :), numgrad(:, :)
+   real(wp), allocatable :: pcgrad(:, :), numpcgrad(:, :), xyz(:, :), sigma(:, :)
+   real(wp), parameter :: step = 1.0e-5_wp
+
+   npc = size(pcxyz, 2)
+   allocate(gradient(3, mol%nat), numgrad(3, mol%nat), sigma(3, 3))
+   allocate(numpcgrad(3, npc), source=0.0_wp)
+   energy = 0.0_wp
+   gradient(:, :) = 0.0_wp
+   sigma(:, :) = 0.0_wp
+
+   call new_wavefunction(wfn, mol%nat, calc%bas%nsh, calc%bas%nao, 1, kt)
+
+   call push_point_charges(calc, mol, pcxyz, error)
+   if (allocated(error)) return
+   call xtb_singlepoint(ctx, mol, calc, wfn, acc, energy, gradient, sigma, 0, results=res)
+   call pop_point_charges(calc)
+
+   if (.not.allocated(res%point_charge_gradient)) then
+      call test_failed(error, "Point-charge gradient is not available")
+      return
+   end if
+   pcgrad = res%point_charge_gradient
+
+   do iat = 1, mol%nat
+      do ic = 1, 3
+         moli = mol
+         moli%xyz(ic, iat) = mol%xyz(ic, iat) + step
+         call energy_point_charges(ctx, moli, calc, wfn, pcxyz, er, error)
+         if (allocated(error)) return
+
+         moli = mol
+         moli%xyz(ic, iat) = mol%xyz(ic, iat) - step
+         call energy_point_charges(ctx, moli, calc, wfn, pcxyz, el, error)
+         if (allocated(error)) return
+
+         numgrad(ic, iat) = 0.5_wp*(er - el)/step
+      end do
+   end do
+
+   if (any(abs(gradient - numgrad) > thr2)) then
+      call test_failed(error, "Molecular gradient does not match (numerical)")
+      return
+   end if
+
+   do ipc = 1, npc
+      do ic = 1, 3
+         xyz = pcxyz
+         xyz(ic, ipc) = pcxyz(ic, ipc) + step
+         call energy_point_charges(ctx, mol, calc, wfn, xyz, er, error)
+         if (allocated(error)) return
+
+         xyz = pcxyz
+         xyz(ic, ipc) = pcxyz(ic, ipc) - step
+         call energy_point_charges(ctx, mol, calc, wfn, xyz, el, error)
+         if (allocated(error)) return
+
+         numpcgrad(ic, ipc) = 0.5_wp*(er - el)/step
+      end do
+   end do
+
+   if (any(abs(pcgrad - numpcgrad) > thr2)) then
+      call test_failed(error, "Point-charge gradient does not match (numerical)")
+      print"(3es21.14)", pcgrad
+      print'("---")'
+      print"(3es21.14)", numpcgrad
+      print'("---")'
+      print"(3es21.14)", pcgrad-numpcgrad
+   end if
+
+end subroutine test_numgrad_pc
+
+
+!> Evaluate the energy in the field of a set of external point charges
+subroutine energy_point_charges(ctx, mol, calc, wfn, pcxyz, energy, error)
+
+   !> Calculation context
+   type(context_type), intent(inout) :: ctx
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Calculator instance
+   type(xtb_calculator), intent(inout) :: calc
+
+   !> Wavefunction data used as starting point
+   type(wavefunction_type), intent(in) :: wfn
+
+   !> Positions of the external point charges
+   real(wp), intent(in) :: pcxyz(:, :)
+
+   !> Total energy
+   real(wp), intent(out) :: energy
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(wavefunction_type) :: wfni
+
+   wfni = wfn
+   call push_point_charges(calc, mol, pcxyz, error)
+   if (allocated(error)) return
+   call xtb_singlepoint(ctx, mol, calc, wfni, acc, energy, verbosity=0)
+   call pop_point_charges(calc)
+
+end subroutine energy_point_charges
+
+
+!> Add the point-charge container used in the gradient tests to the calculator
+subroutine push_point_charges(calc, mol, pcxyz, error)
+
+   !> Calculator instance
+   type(xtb_calculator), intent(inout) :: calc
+
+   !> Molecular structure data
+   type(structure_type), intent(in) :: mol
+
+   !> Positions of the external point charges
+   real(wp), intent(in) :: pcxyz(:, :)
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   type(point_charges) :: pc
+   class(container_type), allocatable :: cont
+
+   call new_point_charges(pc, mol, calc%bas, calc%coulomb%es2, pc_charges(), &
+      & pcxyz, pc_hardness(), error)
+   if (allocated(error)) return
+
+   cont = pc
+   call calc%push_back(cont)
+
+end subroutine push_point_charges
+
+
+!> Remove the point-charge container again
+subroutine pop_point_charges(calc)
+
+   !> Calculator instance
+   type(xtb_calculator), intent(inout) :: calc
+
+   class(container_type), allocatable :: cont
+
+   call calc%pop(cont)
+
+end subroutine pop_point_charges
+
 
 end module test_xtb_external

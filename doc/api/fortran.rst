@@ -187,7 +187,7 @@ The complete coordination numbers and the C6 coefficients needed by ATM remain a
 Neither dispersion library needs to be built with MPI support: *tblite* owns the reductions.
 
 Contributions which are not expressible as an interaction loop are carried in full by the first part.
-This currently applies to the ddX solvation models, to the analytical linearized Poisson-Boltzmann gradient, whose inertia tensor couples all atoms, and to the external electric field.
+This currently applies to the ddX solvation models, to the analytical linearized Poisson-Boltzmann gradient, whose inertia tensor couples all atoms, and to the external electric field and external point charges.
 The Born radii themselves enter non-linearly and are evaluated for the full system on every part.
 
 Because the potential shifts of the self-consistent containers are partitioned as well, a partitioned calculation is only self-consistent if the potential is reduced in every iteration.

@@ -125,6 +125,27 @@ tblite_get_result_gradient(tblite_error error,
                            tblite_result res,
                            double* gradient);
 
+/// Retrieve number of external point charges from result container
+///
+/// @param error: Handle for error messages
+/// @param res: Handle for result container
+/// @param npc: Number of external point charges, zero if none were used
+TBLITE_API_ENTRY void TBLITE_API_CALL
+tblite_get_result_number_of_point_charges(tblite_error error,
+                                          tblite_result res,
+                                          int* npc);
+
+/// Retrieve gradient with respect to the external point charge positions,
+/// the gradient is given in Hartree/Bohr
+///
+/// @param error: Handle for error messages
+/// @param res: Handle for result container
+/// @param gradient: Point charge gradient, shape: [npc][3]
+TBLITE_API_ENTRY void TBLITE_API_CALL
+tblite_get_result_point_charge_gradient(tblite_error error,
+                                        tblite_result res,
+                                        double* gradient);
+
 /// Retrieve virial from result container
 ///
 /// @param error: Handle for error messages

@@ -35,6 +35,8 @@ module tblite_results
       real(wp), allocatable :: hamiltonian(:, :)
       !> Dictionary for storing additional results from post-processing
       type(double_dictionary_type), allocatable :: dict
+      !> Derivative of the energy w.r.t. the positions of external point charges
+      real(wp), allocatable :: point_charge_gradient(:, :)
    end type results_type
 
 
