@@ -685,7 +685,7 @@ def test_xtbml_api():
 
     dict_xtbml = res.dict()
     dict_xtbml = dict_xtbml.get("post-processing-dict")
-    assert len(dict_xtbml.keys()) == 39
+    assert len(dict_xtbml.keys()) == 40
 
     toml_inp = [
         "[post-processing.xtbml] \n",

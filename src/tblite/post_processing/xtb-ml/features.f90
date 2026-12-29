@@ -18,13 +18,13 @@
 module tblite_post_processing_xtbml_features
    use mctc_env, only : wp, error_type
    use mctc_io, only : structure_type
-   use tblite_container_list, only : cache_list
    use tblite_context , only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
    use tblite_post_processing_xtbml_cache, only : xtbml_cache
    use tblite_post_processing_xtbml_convolution, only : xtbml_convolution
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -45,10 +45,10 @@ module tblite_post_processing_xtbml_features
    character(len=*), parameter :: label = "General feature class"
 
    abstract interface
-      subroutine compute_features(self, mol, wfn, ints, calc, caches, &
+      subroutine compute_features(self, mol, wfn, ints, calc, cache, &
          & mlcache, dict, n_features, error)
          import :: wp, wavefunction_type, structure_type, integral_type, &
-            & xtb_calculator, cache_list, context_type, xtbml_feature_type, &
+            & xtb_calculator, xtb_cache, context_type, xtbml_feature_type, &
             & xtbml_cache, double_dictionary_type, error_type
          !> Instance of a xTB-ML feature
          class(xtbml_feature_type), intent(in) :: self
@@ -60,8 +60,8 @@ module tblite_post_processing_xtbml_features
          type(integral_type), intent(in) :: ints
          !> Single-point calculator
          type(xtb_calculator), intent(in) :: calc
-         !> Cache list for storing caches of various interactions
-         type(cache_list), intent(inout) :: caches
+         !> Reference data of the single point
+         type(xtb_cache), intent(inout) :: cache
          !> Cache for xTB-ML features
          type(xtbml_cache), intent(inout) :: mlcache
          !> Dictionary for storing results
@@ -72,10 +72,10 @@ module tblite_post_processing_xtbml_features
          type(error_type), allocatable, intent(out) :: error
       end subroutine compute_features
 
-      subroutine compute_extended(self, mol, wfn, ints, calc, caches, &
+      subroutine compute_extended(self, mol, wfn, ints, calc, cache, &
          & mlcache, convolution, dict, n_features, error)
          import :: wp, wavefunction_type, structure_type, integral_type, &
-            & xtb_calculator, cache_list, context_type, xtbml_feature_type, &
+            & xtb_calculator, xtb_cache, context_type, xtbml_feature_type, &
             & xtbml_cache, xtbml_convolution, double_dictionary_type, error_type
          !> Instance of a xTB-ML feature
          class(xtbml_feature_type), intent(in) :: self
@@ -87,8 +87,8 @@ module tblite_post_processing_xtbml_features
          type(integral_type), intent(in) :: ints
          !> Single-point calculator
          type(xtb_calculator), intent(in) :: calc
-         !> Cache list for storing caches of various interactions
-         type(cache_list), intent(inout) :: caches
+         !> Reference data of the single point
+         type(xtb_cache), intent(inout) :: cache
          !> Cache for xTB-ML features
          type(xtbml_cache), intent(inout) :: mlcache
          !> Convolution container

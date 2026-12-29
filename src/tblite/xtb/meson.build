@@ -15,6 +15,7 @@
 # along with tblite.  If not, see <https://www.gnu.org/licenses/>.
 
 srcs += files(
+  'cache.f90',
   'calculator.f90',
   'coulomb.f90',
   'gfn1.f90',

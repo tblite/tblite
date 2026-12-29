@@ -22,7 +22,7 @@ module tblite_scf_iterator
    use mctc_env, only : wp, error_type
    use mctc_io, only : structure_type
    use tblite_basis_type, only : basis_type
-   use tblite_container, only : container_cache, container_list
+   use tblite_container, only : container_list
    use tblite_disp, only : dispersion_type
    use tblite_integral_type, only : integral_type
    use tblite_mpi_utils, only : mpi_allreduce_sum, mpi_sync_error, new_mpi_work_partition
@@ -35,19 +35,19 @@ module tblite_scf_iterator
    use tblite_wavefunction_mulliken, only : get_mulliken_shell_charges, &
       & get_mulliken_atomic_multipoles
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_coulomb, only : tb_coulomb
    implicit none
    private
 
    public :: next_scf, get_mixer_dimension, get_electronic_energy, reduce
-   public :: next_density, get_qat_from_qsh
+   public :: next_density, get_qat_from_qsh, get_electronic_entropy
 
 contains
 
 !> Evaluate self-consistent iteration for the density-dependent Hamiltonian
 subroutine next_scf(iscf, mol, bas, wfn, solver, mixer, info, coulomb, dispersion, &
-      & interactions, ints, pot, ccache, dcache, icache, &
-      & energies, error, comm)
+      & interactions, ints, pot, cache, energies, error, comm)
    !> Current iteration count
    integer, intent(inout) :: iscf
    !> Molecular structure data
@@ -73,12 +73,8 @@ subroutine next_scf(iscf, mol, bas, wfn, solver, mixer, info, coulomb, dispersio
    type(integral_type), intent(in) :: ints
    !> Density dependent potential shifts
    type(potential_type), intent(inout) :: pot
-   !> Restart data for coulombic interactions
-   type(container_cache), intent(inout), optional :: ccache
-   !> Restart data for dispersion interactions
-   type(container_cache), intent(inout), optional :: dcache
-   !> Restart data for interaction containers
-   type(container_cache), intent(inout), optional :: icache
+   !> Reference data of the single point with the restart data of the interactions
+   type(xtb_cache), intent(inout) :: cache
 
    !> Self-consistent energy
    real(wp), intent(inout) :: energies(:)
@@ -109,14 +105,14 @@ subroutine next_scf(iscf, mol, bas, wfn, solver, mixer, info, coulomb, dispersio
 
    iscf = iscf + 1
    call pot%reset
-   if (present(coulomb) .and. present(ccache)) then
-      call coulomb%get_potential(mol, ccache, wfn, pot)
+   if (present(coulomb)) then
+      call coulomb%get_potential(mol, cache%ccache, wfn, pot)
    end if
-   if (present(dispersion) .and. present(dcache)) then
-      call dispersion%get_potential(mol, dcache, wfn, pot)
+   if (present(dispersion)) then
+      call dispersion%get_potential(mol, cache%dcache, wfn, pot)
    end if
-   if (present(interactions) .and. present(icache)) then
-      call interactions%get_potential(mol, icache, wfn, pot)
+   if (present(interactions)) then
+      call interactions%get_potential(mol, cache%icache, wfn, pot)
    end if
 
    call reduce_potential(error, pot, comm)
@@ -145,14 +141,14 @@ subroutine next_scf(iscf, mol, bas, wfn, solver, mixer, info, coulomb, dispersio
 
    ! Assemble partitioned container and one-electron energies together.
    energies(:) = 0.0_wp
-   if (present(coulomb) .and. present(ccache)) then
-      call coulomb%get_energy(mol, ccache, wfn, energies)
+   if (present(coulomb)) then
+      call coulomb%get_energy(mol, cache%ccache, wfn, energies)
    end if
-   if (present(dispersion) .and. present(dcache)) then
-      call dispersion%get_energy(mol, dcache, wfn, energies)
+   if (present(dispersion)) then
+      call dispersion%get_energy(mol, cache%dcache, wfn, energies)
    end if
-   if (present(interactions) .and. present(icache)) then
-      call interactions%get_energy(mol, icache, wfn, energies)
+   if (present(interactions)) then
+      call interactions%get_energy(mol, cache%icache, wfn, energies)
    end if
    ! Preserve serial summation order; the entropy is replicated, not additive.
    if (partition%get_nparts() == 1) energies(:) = energies + ts / size(energies)
@@ -419,12 +415,16 @@ subroutine next_density(wfn, solver, ints, ts, error)
    ts = sum(stmp)
 end subroutine next_density
 
-subroutine get_electronic_entropy(occ, kt, s)
+!> Evaluate electronic entropy contribution to the free energy
+pure subroutine get_electronic_entropy(occ, kt, s)
+   !> Occupation numbers
    real(wp), intent(in) :: occ(:)
+   !> Electronic temperature in Hartree
    real(wp), intent(in) :: kt
+   !> Electronic entropy contribution (-T*S)
    real(wp), intent(out) :: s
 
-   s = sum(log(occ ** occ * (1 - occ) ** (1 - occ))) * kt
+   s = sum(log(occ ** occ * (1.0_wp - occ) ** (1.0_wp - occ))) * kt
 end subroutine get_electronic_entropy
 
 end module tblite_scf_iterator

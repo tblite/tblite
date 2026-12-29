@@ -21,7 +21,6 @@
 module tblite_post_processing_xtbml
    use mctc_env, only : wp, error_type, fatal_error, timer_type, format_time
    use mctc_io, only : structure_type
-   use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
@@ -40,6 +39,7 @@ module tblite_post_processing_xtbml
    use tblite_post_processing_xtbml_orbital, only : xtbml_orbital_features, &
       & new_xtbml_orbital_features
    use tblite_wavefunction_type, only : wavefunction_type
+   use tblite_xtb_cache, only : xtb_cache
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none
    private
@@ -67,7 +67,7 @@ module tblite_post_processing_xtbml
       procedure :: print_timer
    end type xtbml_type
 
-   character(len=*), parameter :: label = "  xtbml features:"
+   character(len=*), parameter :: label = "xtbml features:"
 
 contains
 
@@ -119,7 +119,7 @@ subroutine new_xtbml_features(self, mol, param, error)
 
 end subroutine new_xtbml_features
 
-subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
+subroutine compute(self, mol, wfn, ints, calc, cache, accuracy, ctx, timer, &
    & prlevel, dict)
    !> Instance of the xTB-ML features post-processing
    class(xtbml_type),intent(in) :: self
@@ -129,12 +129,12 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
    type(wavefunction_type), intent(in) :: wfn
    !> Integral container
    type(integral_type), intent(in) :: ints
-   !> Cache list for storing caches of various interactions
-   type(cache_list), intent(inout) :: caches
-   !> Accuracy for computation
-   real(wp), intent(in) :: accuracy
    !> Single-point calculator conatiner
    type(xtb_calculator), intent(in) :: calc
+   !> Reference data of the single point
+   type(xtb_cache), intent(inout) :: cache
+   !> Accuracy for computation
+   real(wp), intent(in) :: accuracy
    !> Context container for writing to stdout
    type(context_type), intent(inout) :: ctx
    !> Timer instance
@@ -163,7 +163,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
    if (allocated(self%geom)) then
       call timer%push("geometry")
-      call self%geom%compute_features(mol, wfn, ints, calc, caches, &
+      call self%geom%compute_features(mol, wfn, ints, calc, cache, &
          & mlcache, dict, n_features, error)
       if (allocated(error)) then
          call ctx%set_error(error)
@@ -174,7 +174,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
    if (allocated(self%dens)) then
       call timer%push("density")
-      call self%dens%compute_features(mol, wfn, ints, calc, caches, &
+      call self%dens%compute_features(mol, wfn, ints, calc, cache, &
          & mlcache, dict, n_features, error)
       if (allocated(error)) then
          call ctx%set_error(error)
@@ -185,7 +185,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
    if (allocated(self%orb)) then
       call timer%push("orbital energy")
-      call self%orb%compute_features(mol, wfn, ints, calc, caches, &
+      call self%orb%compute_features(mol, wfn, ints, calc, cache, &
          & mlcache, dict, n_features, error)
       if (allocated(error)) then
          call ctx%set_error(error)
@@ -196,7 +196,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
    if (allocated(self%energy)) then
       call timer%push("energy")
-      call self%energy%compute_features(mol, wfn, ints, calc, caches, &
+      call self%energy%compute_features(mol, wfn, ints, calc, cache, &
          & mlcache, dict, n_features, error)
       if (allocated(error)) then
          call ctx%set_error(error)
@@ -213,7 +213,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
       if (allocated(self%geom)) then
          call timer%push("geometry convolution")
-         call self%geom%compute_extended(mol, wfn, ints, calc, caches, &
+         call self%geom%compute_extended(mol, wfn, ints, calc, cache, &
             & mlcache, self%conv, dict, n_features, error)
          if (allocated(error)) then
             call ctx%set_error(error)
@@ -224,7 +224,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
       if (allocated(self%dens)) then
          call timer%push("density convolution")
-         call self%dens%compute_extended(mol, wfn, ints, calc, caches, &
+         call self%dens%compute_extended(mol, wfn, ints, calc, cache, &
             & mlcache, self%conv, dict, n_features, error)
          if (allocated(error)) then
             call ctx%set_error(error)
@@ -235,7 +235,7 @@ subroutine compute(self, mol, wfn, ints, calc, caches, accuracy, ctx, timer, &
 
       if (allocated(self%orb)) then
          call timer%push("orbital energy convolution")
-         call self%orb%compute_extended(mol, wfn, ints, calc, caches, &
+         call self%orb%compute_extended(mol, wfn, ints, calc, cache, &
             & mlcache, self%conv, dict, n_features, error)
          if (allocated(error)) then
             call ctx%set_error(error)
@@ -266,9 +266,9 @@ pure function info(self, verbosity, indent) result(str)
    character(len=:), allocatable :: category_indent
 
    if (allocated(self%label)) then
-      str = self%label
+      str = indent // self%label
    else
-      str = "Unknown"
+      str = indent // "Unknown"
    end if
 
    category_indent = indent // " * "
