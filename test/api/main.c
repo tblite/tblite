@@ -4420,6 +4420,111 @@ err:
     return 1;
 }
 
+int test_point_charges_api(void)
+{
+    printf("Start test: external point charges\n");
+    tblite_error error = NULL;
+    tblite_context ctx = NULL;
+    tblite_structure mol = NULL;
+    tblite_calculator calc = NULL;
+    tblite_container cont = NULL;
+    tblite_result res = NULL;
+
+    const double thr = 1.0e-9;
+    const int npc = 2;
+    double charge[2] = { 0.5, -0.5 };
+    double pcxyz[6] = { 5.0, 1.0, -2.0, -3.0, 4.0, 2.5 };
+    double hardness[2] = { 0.47, 0.58 };
+    double gradient[15], pcgradient[6], total[3];
+    char message[512];
+    int count = 0;
+    int i, ic;
+
+    error = tblite_new_error();
+    ctx = tblite_new_context();
+    res = tblite_new_result();
+
+    mol = get_structure_3(error, false);
+    if (tblite_check(error))
+        goto err;
+
+    calc = tblite_new_gfn2_calculator(ctx, mol, NULL);
+    if (!calc)
+        goto err;
+
+    cont = tblite_new_point_charges(ctx, mol, calc, npc, charge, pcxyz, hardness);
+    if (tblite_check(ctx))
+        goto err;
+
+    tblite_calculator_push_back(ctx, calc, &cont);
+    if (tblite_check(ctx))
+        goto err;
+
+    tblite_get_singlepoint(ctx, mol, calc, res);
+    if (tblite_check(ctx))
+        goto err;
+
+    tblite_get_result_number_of_point_charges(error, res, &count);
+    if (tblite_check(error))
+        goto err;
+
+    if (!check(count, npc, "number of point charges"))
+        goto err;
+
+    tblite_get_result_gradient(error, res, gradient);
+    if (tblite_check(error))
+        goto err;
+
+    tblite_get_result_point_charge_gradient(error, res, pcgradient);
+    if (tblite_check(error))
+        goto err;
+
+    /* translating the whole system leaves the energy unchanged */
+    for (ic = 0; ic != 3; ic++) {
+        total[ic] = 0.0;
+        for (i = 0; i != 5; i++)
+            total[ic] += gradient[3 * i + ic];
+        for (i = 0; i != npc; i++)
+            total[ic] += pcgradient[3 * i + ic];
+        if (!check(total[ic], 0.0, thr, "sum of all forces"))
+            goto err;
+    }
+
+    /* an unknown structure or calculator is rejected rather than ignored */
+    cont = tblite_new_point_charges(ctx, mol, NULL, npc, charge, pcxyz, hardness);
+    if (!tblite_check(ctx) || cont)
+        goto err;
+    tblite_get_context_error(ctx, message, NULL);
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    tblite_delete(res);
+    return 0;
+
+err:
+    if (tblite_check(error)) {
+        char message[512];
+        tblite_get_error(error, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    if (tblite_check(ctx)) {
+        char message[512];
+        tblite_get_context_error(ctx, message, NULL);
+        printf("[Fatal] %s\n", message);
+    }
+
+    tblite_delete(error);
+    tblite_delete(ctx);
+    tblite_delete(mol);
+    tblite_delete(calc);
+    tblite_delete(cont);
+    tblite_delete(res);
+    return 1;
+}
+
 int main(void)
 {
     int stat = 0;
@@ -4463,6 +4568,7 @@ int main(void)
     stat += test_localization_enum_api();
     stat += test_localization_missing_data();
     stat += test_partition_api();
+    stat += test_point_charges_api();
     printf("Test finished with %d errors.\n", stat);
     return stat > 0 ? 1 : 0;
 }

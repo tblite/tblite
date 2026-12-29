@@ -41,6 +41,8 @@ module tblite_coulomb_charge_effective
       real(wp), allocatable :: hubbard(:, :, :, :)
       !> Exponent of Coulomb kernel
       real(wp) :: gexp
+      !> Averaging function used for the Hubbard parameter of a shell pair
+      procedure(average_interface), pointer, nopass :: average => null()
    contains
       !> Evaluate the Coulomb matrix blocks of the locally owned atom pairs
       procedure :: get_coulomb_matrix
@@ -108,6 +110,7 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
    end do
 
    self%gexp = gexp
+   self%average => average
 
    if (present(nshell)) then
       allocate(self%hubbard(mshell, mshell, mol%nid, mol%nid))

@@ -37,6 +37,29 @@ typedef struct _tblite_container* tblite_container;
 TBLITE_API_ENTRY tblite_container TBLITE_API_CALL
 tblite_new_electric_field(double* efield);
 
+/// Create new container for the embedding in external point charges
+///
+/// The point charges interact with the shell charges of the Hamiltonian using
+/// the Coulomb kernel of the respective parametrization. Interactions between
+/// the external charges themselves are not included.
+///
+/// @param ctx: Context handle
+/// @param mol: Molecular structure data
+/// @param calc: Calculator instance
+/// @param npc: Number of external point charges
+/// @param charge: Charges in atomic units (e), shape: [npc]
+/// @param xyz: Cartesian coordinates in Bohr, shape: [npc][3]
+/// @param hardness: Chemical hardness in atomic units (Hartree/e), shape: [npc]
+/// @return New interaction container
+TBLITE_API_ENTRY tblite_container TBLITE_API_CALL
+tblite_new_point_charges(tblite_context ctx,
+                         tblite_structure mol,
+                         tblite_calculator calc,
+                         int npc,
+                         double* charge,
+                         double* xyz,
+                         double* hardness);
+
 /// Create new spin polarization container using internal parameters
 ///
 /// @param ctx: Context handle

@@ -19,6 +19,7 @@ set(dir "${CMAKE_CURRENT_SOURCE_DIR}")
 list(
   APPEND srcs
   "${dir}/field.f90"
+  "${dir}/point_charges.f90"
 )
 
 set(srcs "${srcs}" PARENT_SCOPE)

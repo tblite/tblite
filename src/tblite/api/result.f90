@@ -34,6 +34,7 @@ module tblite_api_result
    public :: vp_result, new_result_api, copy_result_api, delete_result_api
    public :: get_result_number_of_atoms_api, get_result_number_of_shells_api, &
       & get_result_number_of_spins_api, get_result_number_of_orbitals_api, &
+      & get_result_number_of_point_charges_api, get_result_point_charge_gradient_api, &
       & get_result_energy_api, get_result_gradient_api, get_result_virial_api, &
       & get_result_charges_api, get_result_dipole_api, get_result_quadrupole_api, &
       & get_result_orbital_energies_api, get_result_orbital_occupations_api, &
@@ -281,6 +282,59 @@ subroutine get_result_gradient_api(verror, vres, gradient) &
 
    gradient(:size(res%gradient)) = reshape(res%gradient, [size(res%gradient)])
 end subroutine get_result_gradient_api
+
+
+subroutine get_result_number_of_point_charges_api(verror, vres, npc) &
+      & bind(C, name=namespace//"get_result_number_of_point_charges")
+   type(c_ptr), value :: verror
+   type(vp_error), pointer :: error
+   type(c_ptr), value :: vres
+   type(vp_result), pointer :: res
+   integer(c_int), intent(out) :: npc
+   logical :: ok
+
+   if (debug) print '("[Info]", 1x, a)', "get_result_number_of_point_charges"
+
+   npc = 0
+
+   call get_result(verror, vres, error, res, ok)
+   if (.not.ok) return
+
+   if (.not.allocated(res%results)) return
+   if (.not.allocated(res%results%point_charge_gradient)) return
+
+   npc = size(res%results%point_charge_gradient, 2)
+end subroutine get_result_number_of_point_charges_api
+
+
+subroutine get_result_point_charge_gradient_api(verror, vres, gradient) &
+      & bind(C, name=namespace//"get_result_point_charge_gradient")
+   type(c_ptr), value :: verror
+   type(vp_error), pointer :: error
+   type(c_ptr), value :: vres
+   type(vp_result), pointer :: res
+   real(c_double), intent(out) :: gradient(*)
+   logical :: ok
+
+   if (debug) print '("[Info]", 1x, a)', "get_result_point_charge_gradient"
+
+   call get_result(verror, vres, error, res, ok)
+   if (.not.ok) return
+
+   if (.not.allocated(res%results)) then
+      call fatal_error(error%ptr, "Result does not contain point-charge gradient")
+      return
+   end if
+
+   if (.not.allocated(res%results%point_charge_gradient)) then
+      call fatal_error(error%ptr, "Result does not contain point-charge gradient")
+      return
+   end if
+
+   associate(pcgrad => res%results%point_charge_gradient)
+      gradient(:size(pcgrad)) = reshape(pcgrad, [size(pcgrad)])
+   end associate
+end subroutine get_result_point_charge_gradient_api
 
 
 subroutine get_result_virial_api(verror, vres, sigma) &

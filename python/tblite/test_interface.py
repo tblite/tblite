@@ -367,6 +367,114 @@ def test_gfn2_mindless():
     assert res.get("energy") == approx(-31.716158891203904, abs=THR)
 
 
+def get_point_charges():
+    """External point charges used for the embedding tests"""
+    charges = np.array([0.6, -0.4])
+    positions = np.array(
+        [
+            [+6.00000000000000, +1.50000000000000, -2.00000000000000],
+            [-4.50000000000000, +5.00000000000000, +3.50000000000000],
+        ]
+    )
+    hardness = np.array([0.47, 0.58])
+    return charges, positions, hardness
+
+
+@pytest.mark.parametrize("method", ["GFN1-xTB", "GFN2-xTB", "IPEA1-xTB"])
+def test_point_charges(method):
+    """Translating a system with external point charges leaves the energy constant"""
+    numbers, positions = get_ala("xab")
+    charges, pcpos, hardness = get_point_charges()
+
+    calc = Calculator(method, numbers, positions)
+    calc.add("point-charges", charges, pcpos, hardness)
+    res = calc.singlepoint()
+
+    pcgrad = res.get("point-charge-gradient")
+    assert pcgrad.shape == (len(charges), 3)
+    assert res.get("gradient").sum(0) + pcgrad.sum(0) == approx(
+        np.zeros(3), abs=1.0e-9
+    )
+
+
+def test_point_charge_gradient():
+    """Point-charge gradient is the derivative of the energy"""
+    numbers, positions = get_ala("xab")
+    charges, pcpos, hardness = get_point_charges()
+    step = 1.0e-5
+
+    def energy(pcpos):
+        calc = Calculator("GFN2-xTB", numbers, positions)
+        calc.set("accuracy", 1.0e-4)
+        calc.add("point-charges", charges, pcpos, hardness)
+        return calc.singlepoint().get("energy")
+
+    calc = Calculator("GFN2-xTB", numbers, positions)
+    calc.set("accuracy", 1.0e-4)
+    calc.add("point-charges", charges, pcpos, hardness)
+    pcgrad = calc.singlepoint().get("point-charge-gradient")
+
+    numgrad = np.zeros(pcgrad.shape)
+    for ipc in range(len(charges)):
+        for ic in range(3):
+            plus, minus = pcpos.copy(), pcpos.copy()
+            plus[ipc, ic] += step
+            minus[ipc, ic] -= step
+            numgrad[ipc, ic] = (energy(plus) - energy(minus)) / (2 * step)
+
+    assert pcgrad == approx(numgrad, abs=1.0e-7)
+
+
+def test_multiple_point_charges():
+    """Gradients of several point-charge containers are concatenated"""
+    numbers, positions = get_ala("xab")
+    charges, pcpos, hardness = get_point_charges()
+
+    calc = Calculator("GFN2-xTB", numbers, positions)
+    calc.add("point-charges", charges, pcpos, hardness)
+    joint = calc.singlepoint().get("point-charge-gradient")
+
+    calc = Calculator("GFN2-xTB", numbers, positions)
+    for ipc in range(len(charges)):
+        calc.add(
+            "point-charges",
+            charges[ipc : ipc + 1],
+            pcpos[ipc : ipc + 1],
+            hardness[ipc : ipc + 1],
+        )
+    split = calc.singlepoint().get("point-charge-gradient")
+
+    assert split.shape == joint.shape
+    assert split == approx(joint, abs=THR)
+
+
+def test_point_charges_invalid_positions():
+    """Coordinates of the point charges must match the number of charges"""
+    numbers, positions = get_ala("xab")
+    charges, pcpos, hardness = get_point_charges()
+
+    calc = Calculator("GFN2-xTB", numbers, positions)
+    with raises(TBLiteValueError, match="three-dimensional coordinates"):
+        calc.add("point-charges", charges, pcpos[:1], hardness)
+
+
+def test_point_charges_periodic():
+    """External point charges are not available for periodic structures"""
+    numbers = np.array([6, 6])
+    positions = np.array(
+        [[+0.00000000000000, +0.00000000000000, +0.00000000000000],
+         [+1.68558146391030, +1.68558146391030, +1.68558146391030]]
+    )
+    lattice = 6.74232585564118 * np.eye(3)
+    charges, pcpos, hardness = get_point_charges()
+
+    calc = Calculator(
+        "GFN1-xTB", numbers, positions, lattice=lattice, periodic=np.full(3, True)
+    )
+    with raises(TBLiteRuntimeError, match="not available for periodic"):
+        calc.add("point-charges", charges, pcpos, hardness)
+
+
 def test_ipea1_charge():
     """Test charged systems in an IP calculation"""
     numbers = np.array([14, 1, 1, 1, 1])
