@@ -17,14 +17,13 @@
 !> @file tblite/post_processing/localization.f90
 !> Implements localized molecular orbitals as a post processing method.
 module tblite_post_processing_localization
-   use mctc_env, only : wp, error_type, fatal_error
+   use mctc_env, only : wp, error_type, fatal_error, timer_type, format_time
    use mctc_io, only : structure_type
    use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
    use tblite_double_dictionary, only : double_dictionary_type
    use tblite_integral_type, only : integral_type
    use tblite_post_processing_type, only : post_processing_type
-   use tblite_timer, only : timer_type, format_time
    use tblite_wavefunction_localization, only : localization_type, &
       & localization_method, fosterboys_localization_type, &
       & new_fosterboys_localization, get_orbital_centers

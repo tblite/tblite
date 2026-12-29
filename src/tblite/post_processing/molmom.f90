@@ -17,7 +17,7 @@
 !> @file tblite/post_processing/molmom.f90
 !> Implements the calculation of molecular moments as post processing methods.
 module tblite_post_processing_molmom
-   use mctc_env, only : wp
+   use mctc_env, only : wp, timer_type, format_time
    use mctc_io, only : structure_type
    use tblite_basis_type, only : basis_type
    use tblite_container_list, only : cache_list
@@ -28,7 +28,6 @@ module tblite_post_processing_molmom
    use tblite_param_post_processing_molmom, only : molmom_record
    use tblite_post_processing_type, only : post_processing_type
    use tblite_results, only : results_type
-   use tblite_timer, only : timer_type, format_time
    use tblite_wavefunction_mulliken, only : get_molecular_dipole_moment, &
       & get_molecular_quadrupole_moment
    use tblite_wavefunction_type, only : wavefunction_type

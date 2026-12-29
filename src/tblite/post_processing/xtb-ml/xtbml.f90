@@ -19,7 +19,7 @@
 !> @file tblite/post-processing/xtb-ml.f90
 !> xTB-ML features as a post-processing method
 module tblite_post_processing_xtbml
-   use mctc_env, only : wp, error_type, fatal_error
+   use mctc_env, only : wp, error_type, fatal_error, timer_type, format_time
    use mctc_io, only : structure_type
    use tblite_container_list, only : cache_list
    use tblite_context, only : context_type
@@ -39,7 +39,6 @@ module tblite_post_processing_xtbml
       & new_xtbml_geometry_features
    use tblite_post_processing_xtbml_orbital, only : xtbml_orbital_features, &
       & new_xtbml_orbital_features
-   use tblite_timer, only : timer_type, format_time
    use tblite_wavefunction_type, only : wavefunction_type
    use tblite_xtb_calculator, only : xtb_calculator
    implicit none

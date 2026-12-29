@@ -17,7 +17,7 @@
 module test_partition
    use dftd3_partition, only : owns_d3_pair => owns_pair
    use dftd4_partition, only : owns_d4_pair => owns_pair
-   use mctc_env, only : wp
+   use mctc_env, only : wp, timer_type
    use mctc_env_testing, only : new_unittest, unittest_type, error_type, check, &
       & test_failed
    use mctc_io, only : structure_type, new
@@ -41,7 +41,6 @@ module test_partition
    use tblite_scf_potential, only : potential_type, new_potential
    use tblite_solvation, only : solvation_input, solvation_type, alpb_input, cds_input, &
       & new_solvation, new_solvation_cds
-   use tblite_timer, only : timer_type
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction
    use tblite_wavefunction_mulliken, only : get_mulliken_shell_charges, &
       & get_mulliken_atomic_multipoles, get_mayer_bond_orders
