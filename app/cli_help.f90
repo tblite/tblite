@@ -127,7 +127,7 @@ module tblite_cli_help
       "                           (Default: tblite-restart.npz). Use .h5/.hdf5"//nl//&
       "                           for HDF5 restart files when HDF5 is available."//nl//&
       "      --no-restart         Do not restart calculation from previous run"//nl//&
-      "      --etemp-guess <real> Electronic temperature for ceh-guess (Default: 5000K)"//nl//&
+      "      --etemp-guess <real> Electronic temperature for ceh-guess (Default: 4000K)"//nl//&
       "      --iterations <int>   Maximum number of SCF iterations (Default: 250)"//nl//&
       "      --mixer <name>"//nl//&
       "                           Electronic mixer: broyden (default)"//nl//&
