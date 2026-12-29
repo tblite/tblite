@@ -22,7 +22,7 @@ module tblite_coulomb_ewald
    use mctc_env, only : wp
    use mctc_io_constants, only : pi
    use mctc_io_math, only : matdet_3x3, matinv_3x3, outerprod
-   use tblite_cutoff, only : get_lattice_points
+   use tblite_cutoff, only : get_lattice_points, get_half_lattice_points
    implicit none
    private
 
@@ -50,7 +50,7 @@ module tblite_coulomb_ewald
       real(wp), allocatable :: dtrans(:, :)
       !> Lattice translations of the Klopman-Ohno short-range sums, allocated only for that kernel
       real(wp), allocatable :: strans(:, :)
-      !> Nonzero reciprocal vectors, with shape (3, nvec)
+      !> One vector per nonzero G, -G pair. Coefficients include both contributions.
       real(wp), allocatable :: vec(:, :)
       !> Reciprocal 1/r coefficients, excluding the pair phase
       real(wp), allocatable :: weight(:)
@@ -136,7 +136,6 @@ subroutine update_ewald_cache(self, lattice, alpha, tolerance, ko)
    logical :: with_ko
    integer :: itr, b, nvec
    real(wp) :: rec_lat(3, 3), g2, x, fac, weight, scale
-   real(wp), allocatable :: trans(:, :)
 
    with_ko = .false.
    if (present(ko)) with_ko = ko
@@ -154,12 +153,12 @@ subroutine update_ewald_cache(self, lattice, alpha, tolerance, ko)
    call get_lattice_points([.true.], lattice, get_dir_cutoff(alpha, tolerance), self%dtrans)
    if (with_ko) call get_lattice_points([.true.], lattice, ko_cutoff, self%strans)
    rec_lat = twopi*transpose(matinv_3x3(lattice))
-   call get_lattice_points([.true.], rec_lat, get_rec_cutoff(alpha, self%vol, tolerance), trans)
-   nvec = size(trans, 2) - 1
-   allocate(self%vec(3, nvec), self%weight(nvec), self%strain(3, 3, nvec), source=0.0_wp)
-   self%vec(:, :) = trans(:, 2:)
+   call get_half_lattice_points(rec_lat, get_rec_cutoff(alpha, self%vol, tolerance), self%vec)
+   nvec = size(self%vec, 2)
+   allocate(self%weight(nvec), self%strain(3, 3, nvec), source=0.0_wp)
    if (with_ko) allocate(self%weight3(nvec), self%strain3(3, 3, nvec), source=0.0_wp)
-   fac = 4*pi/self%vol
+   ! All reciprocal sums are even in G, including the strain derivatives.
+   fac = 8*pi/self%vol
    do itr = 1, nvec
       g2 = dot_product(self%vec(:, itr), self%vec(:, itr))
       if (g2 <= 0.0_wp) cycle

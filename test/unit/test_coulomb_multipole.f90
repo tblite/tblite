@@ -86,6 +86,7 @@ subroutine collect_coulomb_multipole(testsuite)
       new_unittest("energy-pbc", test_e_effective_co2), &
       new_unittest("energy-pbc-qp", test_e_effective_co2_qp), &
       new_unittest("energy-pbc-dp", test_e_effective_co2_dp), &
+      new_unittest("energy-pbc-wsc-threshold", test_e_effective_wsc_threshold), &
       new_unittest("energy-sc", test_e_effective_co2_sc), &
       new_unittest("energy-sc-qp", test_e_effective_co2_sc_qp), &
       new_unittest("energy-sc-dp", test_e_effective_co2_sc_dp), &
@@ -938,6 +939,17 @@ subroutine get_wsc_threshold_data(mol, qat, dpat, qpat)
       &-0.05_wp, -0.007_wp, -0.01_wp, -0.002_wp, -0.021_wp,  0.06_wp], [6, 4])
    call new(mol, [1, 8, 1, 8], xyz, lattice=lattice)
 end subroutine get_wsc_threshold_data
+
+
+!> GFN2 damping with competing images in a skew cell, referenced to the full Ewald sum.
+subroutine test_e_effective_wsc_threshold(error)
+   type(error_type), allocatable, intent(out) :: error
+   type(structure_type) :: mol
+   real(wp) :: qat(4), dpat(3, 4), qpat(6, 4)
+
+   call get_wsc_threshold_data(mol, qat, dpat, qpat)
+   call test_generic(error, mol, qat, dpat, qpat, make_multipole2_dmp5, 9.2229587037732485e-5_wp)
+end subroutine test_e_effective_wsc_threshold
 
 
 subroutine test_g_effective_wsc_threshold(error)

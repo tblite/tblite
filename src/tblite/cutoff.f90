@@ -24,7 +24,7 @@ module tblite_cutoff
    implicit none
    private
 
-   public :: get_lattice_points, wrap_to_central_cell
+   public :: get_lattice_points, get_half_lattice_points, wrap_to_central_cell
 
 
    interface get_lattice_points
@@ -120,6 +120,31 @@ subroutine get_lattice_points_cutoff(periodic, lat, rthr, trans)
    end if
 
 end subroutine get_lattice_points_cutoff
+
+
+!> Generate one representative of each nonzero pair of opposite lattice vectors.
+pure subroutine get_half_lattice_points(lat, rthr, trans)
+   real(wp), intent(in) :: lat(3, 3)
+   real(wp), intent(in) :: rthr
+   real(wp), allocatable, intent(out) :: trans(:, :)
+
+   integer :: rep(3), ix, iy, iz, itr
+
+   call get_translations(lat, rthr, rep)
+   allocate(trans(3, (product(2*rep+1)-1)/2))
+   ! Keep the first nonzero lattice index positive, also for skew cells.
+   itr = 0
+   do ix = 0, rep(1)
+      do iy = -rep(2), rep(2)
+         if (ix == 0 .and. iy < 0) cycle
+         do iz = -rep(3), rep(3)
+            if (ix == 0 .and. iy == 0 .and. iz <= 0) cycle
+            itr = itr + 1
+            trans(:, itr) = lat(:, 1)*ix + lat(:, 2)*iy + lat(:, 3)*iz
+         end do
+      end do
+   end do
+end subroutine get_half_lattice_points
 
 
 !> Generate a supercell based on a realspace cutoff, this subroutine
