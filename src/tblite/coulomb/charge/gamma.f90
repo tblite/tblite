@@ -21,12 +21,10 @@
 module tblite_coulomb_charge_gamma
    use mctc_env, only : wp
    use mctc_io, only : structure_type
-   use mctc_io_constants, only : pi
    use tblite_coulomb_cache, only : coulomb_cache
    use tblite_coulomb_charge_type, only : coulomb_charge_type
-   use tblite_coulomb_ewald, only : ewald_cache, get_amat_rec_3d, get_damat_rec_3d
+   use tblite_coulomb_ewald, only : ewald_cache, get_ewald_sums, get_ewald_sum_derivs
    use tblite_partition, only : pair_list
-   use tblite_wignerseitz, only : wignerseitz_cell, get_wignerseitz_weights
    implicit none
    private
 
@@ -45,7 +43,6 @@ module tblite_coulomb_charge_gamma
    end type gamma_coulomb
 
 
-   real(wp), parameter :: sqrtpi = sqrt(pi)
    real(wp), parameter :: eps = sqrt(epsilon(0.0_wp))
    real(wp), parameter :: conv = epsilon(0.0_wp)
    character(len=*), parameter :: label = "isotropic DFTB-γ electrostatics"
@@ -112,13 +109,31 @@ subroutine get_coulomb_matrix(self, mol, cache)
 
    cache%local_amat(:, :, :) = 0.0_wp
    if (any(mol%periodic)) then
-      call cache%charge_ewald%update(mol%lattice, cache%alpha, conv)
-      call get_amat_3d(mol, self%nshell, self%hubbard, &
-         & cache%wsc, cache%alpha, cache%charge_ewald, cache%local_amat, cache%pairs)
+      call cache%charge_ewald%update(mol%lattice, cache%alpha, conv, &
+         & short_cutoff=get_gamma_cutoff(self%hubbard))
+      call get_amat_3d(mol, self%nshell, self%hubbard, cache%alpha, cache%charge_ewald, &
+         & cache%local_amat, cache%pairs)
    else
       call get_amat_0d(mol, self%nshell, self%hubbard, cache%local_amat, cache%pairs)
    end if
 end subroutine get_coulomb_matrix
+
+
+!> Real-space cutoff where the short-range part of gamma drops below the tolerance
+function get_gamma_cutoff(hubbard) result(cutoff)
+   !> Chemical hardness for each shell and species
+   real(wp), intent(in) :: hubbard(:, :)
+   !> Real-space cutoff
+   real(wp) :: cutoff
+
+   real(wp) :: umin
+
+   umin = minval(hubbard, mask=hubbard > 0.0_wp)
+   cutoff = 1.0_wp
+   do while (exp_gamma(cutoff, umin, umin) > conv)
+      cutoff = cutoff + 0.5_wp
+   end do
+end function get_gamma_cutoff
 
 
 !> Evaluate Coulomb matrix for finite systems
@@ -164,15 +179,13 @@ subroutine get_amat_0d(mol, nshell, hubbard, amat, pairs)
 end subroutine get_amat_0d
 
 !> Evaluate the coulomb matrix for 3D systems
-subroutine get_amat_3d(mol, nshell, hubbard, wsc, alpha, ewald, amat, pairs)
+subroutine get_amat_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Number of shells per atom
    integer, intent(in) :: nshell(:)
    !> Hardness of the shells
    real(wp), intent(in) :: hubbard(:, :)
-   !> Wigner-Seitz cell
-   type(wignerseitz_cell), intent(in) :: wsc
    !> Convergence factor
    real(wp), intent(in) :: alpha
    !> Cached Ewald lattice data
@@ -182,13 +195,12 @@ subroutine get_amat_3d(mol, nshell, hubbard, wsc, alpha, ewald, amat, pairs)
    !> Locally owned atom pairs in row order
    type(pair_list), intent(in) :: pairs
 
-   integer :: iat, jat, izp, jzp, img, ipair, jpair, ish, jsh
-   real(wp) :: vec(3), ui, uj, dtmp, rtmp, aval
-   real(wp) :: weight(size(wsc%tridx, 1))
+   integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh
+   real(wp) :: vec(3), ui, uj, sums(1), stmp, aval
 
    !$omp parallel do default(none) schedule(dynamic) shared(amat) &
-   !$omp shared(mol, nshell, hubbard, wsc, ewald, alpha, pairs) &
-   !$omp private(iat, izp, jat, jzp, ipair, jpair, ish, jsh, ui, uj, weight, vec, dtmp, rtmp, aval)
+   !$omp shared(mol, nshell, hubbard, ewald, alpha, pairs) &
+   !$omp private(iat, izp, jat, jzp, ipair, jpair, ish, jsh, ui, uj, vec, sums, stmp, aval)
    do iat = 1, mol%nat
       izp = mol%id(iat)
       do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
@@ -197,22 +209,16 @@ subroutine get_amat_3d(mol, nshell, hubbard, wsc, alpha, ewald, amat, pairs)
          jpair = pairs%find(jat, iat)
          jzp = mol%id(jat)
          vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-         call get_wignerseitz_weights(wsc, jat, iat, vec, weight)
-         call get_amat_rec_3d(vec, ewald, rtmp)
-         if (iat == jat) rtmp = rtmp - 2 * alpha / sqrtpi
-         do img = 1, wsc%nimg(jat, iat)
-            vec = mol%xyz(:, iat) - mol%xyz(:, jat) - wsc%trans(:, wsc%tridx(img, jat, iat))
-            do ish = 1, nshell(iat)
-               do jsh = 1, merge(ish, nshell(jat), iat == jat)
-                  ui = hubbard(ish, izp)
-                  uj = hubbard(jsh, jzp)
-                  call get_amat_dir_3d(vec, ui, uj, alpha, dtmp)
-                  aval = dtmp + rtmp
-                  if (iat == jat) aval = aval - exp_gamma(0.0_wp, ui, uj)
-                  aval = aval * weight(img)
-                  if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + aval
-                  amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + aval
-               end do
+         call get_ewald_sums(vec, alpha, ewald, iat == jat, 1, sums)
+         do ish = 1, nshell(iat)
+            do jsh = 1, merge(ish, nshell(jat), iat == jat)
+               ui = hubbard(ish, izp)
+               uj = hubbard(jsh, jzp)
+               call get_amat_dir_3d(vec, ui, uj, ewald%strans, stmp)
+               aval = sums(1) - stmp
+               if (iat == jat) aval = aval - exp_gamma(0.0_wp, ui, uj)
+               if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + aval
+               amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + aval
             end do
          end do
       end do
@@ -221,26 +227,26 @@ subroutine get_amat_3d(mol, nshell, hubbard, wsc, alpha, ewald, amat, pairs)
 
 end subroutine get_amat_3d
 
-!> Calculate real space contributions for a pair under 3D periodic boundary conditions
-subroutine get_amat_dir_3d(rij, ui, uj, alp, amat)
+!> Calculate the real-space lattice sum of the short-range part of gamma for a pair
+subroutine get_amat_dir_3d(rij, ui, uj, trans, amat)
    !> Distance between pair
    real(wp), intent(in) :: rij(3)
    !> Chemical hardness
    real(wp), intent(in) :: ui, uj
-   !> Convergence factor
-   real(wp), intent(in) :: alp
+   !> Translation vectors to consider
+   real(wp), intent(in) :: trans(:, :)
    !> Interaction matrix element
    real(wp), intent(out) :: amat
 
+   integer :: itr
    real(wp) :: r1
 
    amat = 0.0_wp
-
-   r1 = norm2(rij)
-   if (r1 < eps) return
-   amat = 1.0_wp / r1 - exp_gamma(r1, ui, uj) &
-      & - erf(alp*r1)/r1
-
+   do itr = 1, size(trans, 2)
+      r1 = norm2(rij + trans(:, itr))
+      if (r1 < eps) cycle
+      amat = amat + exp_gamma(r1, ui, uj)
+   end do
 end subroutine get_amat_dir_3d
 
 !> Evaluate the Coulomb matrix derivatives of one atom pair. For iat == jat only the
@@ -262,7 +268,7 @@ subroutine get_pair_derivs(self, mol, cache, iat, jat, dG, dS)
    real(wp), intent(out) :: dS(:, :, :, :)
 
    if (any(mol%periodic)) then
-      call get_damat_pair_3d(mol, self%nshell, self%hubbard, cache%wsc, cache%alpha, &
+      call get_damat_pair_3d(mol, self%nshell, self%hubbard, cache%alpha, &
          & cache%charge_ewald, iat, jat, dG, dS)
    else
       call get_damat_pair_0d(mol, self%nshell, self%hubbard, iat, jat, dG, dS)
@@ -314,16 +320,14 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, iat, jat, dG, dS)
    end do
 end subroutine get_damat_pair_0d
 
-!> Coulomb matrix derivatives of one atom pair in a 3D system using Wigner-Seitz images
-subroutine get_damat_pair_3d(mol, nshell, hubbard, wsc, alpha, ewald, iat, jat, dG, dS)
+!> Coulomb matrix derivatives of one atom pair in a 3D system
+subroutine get_damat_pair_3d(mol, nshell, hubbard, alpha, ewald, iat, jat, dG, dS)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Number of shells for each atom
    integer, intent(in) :: nshell(:)
    !> Chemical hardness for each shell and species
    real(wp), intent(in) :: hubbard(:, :)
-   !> Wigner-Seitz image information
-   type(wignerseitz_cell), intent(in) :: wsc
    !> Convergence factor for Ewald sum
    real(wp), intent(in) :: alpha
    !> Cached Ewald lattice data
@@ -337,66 +341,52 @@ subroutine get_damat_pair_3d(mol, nshell, hubbard, wsc, alpha, ewald, iat, jat, 
    !> Strain derivatives
    real(wp), intent(out) :: dS(:, :, :, :)
 
-   integer :: izp, jzp, img, ish, jsh
-   logical :: need_weight_energy
-   real(wp) :: ui, uj, dtmp, vec(3), dGd(3), dSd(3, 3), dGr(3), dSr(3, 3)
-   real(wp) :: weight(size(wsc%tridx, 1))
-   real(wp) :: dwdr(3, size(wsc%tridx, 1)), dwdL(3, 3, size(wsc%tridx, 1))
+   integer :: izp, jzp, ish, jsh
+   real(wp) :: ui, uj, vec(3), dGe(3, 1), dSe(3, 3, 1), dGs(3), dSs(3, 3)
 
    izp = mol%id(iat)
    jzp = mol%id(jat)
    vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-   call get_wignerseitz_weights(wsc, jat, iat, vec, weight, dwdr, dwdL)
-   need_weight_energy = any(dwdr(:, :wsc%nimg(jat, iat)) /= 0.0_wp) &
-      & .or. any(dwdL(:, :, :wsc%nimg(jat, iat)) /= 0.0_wp)
-   call get_damat_rec_3d(vec, ewald, dGr, dSr)
+   call get_ewald_sum_derivs(vec, alpha, ewald, 1, dGe, dSe)
    dG = 0.0_wp
    dS = 0.0_wp
-   do img = 1, wsc%nimg(jat, iat)
-      vec = mol%xyz(:, iat) - mol%xyz(:, jat) - wsc%trans(:, wsc%tridx(img, jat, iat))
-      do ish = 1, nshell(iat)
-         ui = hubbard(ish, izp)
-         do jsh = 1, merge(ish, nshell(jat), iat == jat)
-            uj = hubbard(jsh, jzp)
-            dtmp = 0.0_wp
-            if (need_weight_energy) call get_amat_dir_3d(vec, ui, uj, alpha, dtmp)
-            call get_damat_dir_3d(vec, ui, uj, alpha, dGd, dSd)
-            dG(:, jsh, ish) = dG(:, jsh, ish) + (dGd + dGr)*weight(img) + dtmp*dwdr(:, img)
-            dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + (dSd + dSr)*weight(img) &
-               & + dtmp*dwdL(:, :, img)
-         end do
+   do ish = 1, nshell(iat)
+      ui = hubbard(ish, izp)
+      do jsh = 1, merge(ish, nshell(jat), iat == jat)
+         uj = hubbard(jsh, jzp)
+         call get_damat_dir_3d(vec, ui, uj, ewald%strans, dGs, dSs)
+         dG(:, jsh, ish) = dGe(:, 1) - dGs
+         dS(:, :, jsh, ish) = dSe(:, :, 1) - dSs
       end do
    end do
 end subroutine get_damat_pair_3d
 
-!> Calculate real space contributions for a pair under 3D periodic boundary conditions
-subroutine get_damat_dir_3d(rij, ui, uj, alp, dg, ds)
+!> Calculate derivatives of the real-space lattice sum of the short-range part of gamma for a pair
+subroutine get_damat_dir_3d(rij, ui, uj, trans, dg, ds)
    !> Distance between pair
    real(wp), intent(in) :: rij(3)
    !> Chemical hardness
    real(wp), intent(in) :: ui, uj
-   !> Convergence factor
-   real(wp), intent(in) :: alp
+   !> Translation vectors to consider
+   real(wp), intent(in) :: trans(:, :)
    !> Derivative with respect to cartesian displacements
    real(wp), intent(out) :: dg(3)
    !> Derivative with respect to strain deformations
    real(wp), intent(out) :: ds(3, 3)
 
-   real(wp) :: r1, r2, gtmp, atmp, alp2
+   integer :: itr
+   real(wp) :: vec(3), r1, dtmp
 
    dg(:) = 0.0_wp
    ds(:, :) = 0.0_wp
-
-   alp2 = alp*alp
-
-   r1 = norm2(rij)
-   if (r1 < eps) return
-   r2 = r1*r1
-   gtmp = -1.0_wp/(r2*r1) - dexp_gamma(r1, ui, uj)/r1
-   atmp = -2*alp*exp(-r2*alp2)/(sqrtpi*r2) + erf(r1*alp)/(r2*r1)
-   dg(:) = (gtmp + atmp) * rij
-   ds(:, :) = (gtmp + atmp) * spread(rij, 1, 3) * spread(rij, 2, 3)
-
+   do itr = 1, size(trans, 2)
+      vec = rij + trans(:, itr)
+      r1 = norm2(vec)
+      if (r1 < eps) cycle
+      dtmp = dexp_gamma(r1, ui, uj)/r1
+      dg(:) = dg + dtmp*vec
+      ds(:, :) = ds + dtmp*spread(vec, 1, 3)*spread(vec, 2, 3)
+   end do
 end subroutine get_damat_dir_3d
 
 

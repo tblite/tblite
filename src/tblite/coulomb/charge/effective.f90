@@ -19,15 +19,14 @@
 
 !> Isotropic second-order electrostatics using an effective Coulomb operator
 module tblite_coulomb_charge_effective
-   use mctc_env, only : wp
+   use mctc_env, only : wp, error_type, fatal_error
    use mctc_io, only : structure_type
-   use mctc_io_constants, only : pi
    use mctc_io_math, only : outerprod
    use tblite_coulomb_cache, only : coulomb_cache
    use tblite_coulomb_charge_type, only : coulomb_charge_type
-   use tblite_coulomb_ewald, only : ewald_cache, get_amat_rec_3d, get_damat_rec_3d
+   use tblite_coulomb_ewald, only : ewald_cache, max_ewald_power, get_ewald_sums, &
+      & get_ewald_sum_derivs
    use tblite_partition, only : pair_list
-   use tblite_wignerseitz, only : wignerseitz_cell, get_wignerseitz_weights
    implicit none
    private
 
@@ -35,12 +34,24 @@ module tblite_coulomb_charge_effective
    public :: average_interface, harmonic_average, arithmetic_average, geometric_average
 
 
+   !> Kernels without a closed-form residual, only available for finite systems
+   integer, parameter :: kernel_none = 0
+   !> Mataga-Nishimoto kernel, gexp = 1
+   integer, parameter :: kernel_mn = 1
+   !> Klopman-Ohno kernel, gexp = 2
+   integer, parameter :: kernel_ko = 2
+
    !> Effective, Klopman-Ohno-type, second-order electrostatics
    type, public, extends(coulomb_charge_type) :: effective_coulomb
       !> Hubbard parameter for each shell and species
       real(wp), allocatable :: hubbard(:, :, :, :)
       !> Exponent of Coulomb kernel
       real(wp) :: gexp
+      !> Coefficients of the Ewald-summed inverse powers 1/r^n for each shell pair and species,
+      !> with shape (npow, mshell, mshell, nid, nid)
+      real(wp), allocatable :: coeff(:, :, :, :, :)
+      !> Kernel with a closed-form short-range residual for the periodic lattice sums
+      integer :: kernel = kernel_none
    contains
       !> Evaluate the Coulomb matrix blocks of the locally owned atom pairs
       procedure :: get_coulomb_matrix
@@ -62,18 +73,18 @@ module tblite_coulomb_charge_effective
       end function average_interface
    end interface
 
-   real(wp), parameter :: sqrtpi = sqrt(pi)
    real(wp), parameter :: eps = sqrt(epsilon(0.0_wp))
    real(wp), parameter :: conv = epsilon(0.0_wp)
-   real(wp), parameter :: euler_gamma = 0.57721566490153286061_wp
-   real(wp), parameter :: s3_constant = 0.5_wp*(log(pi) - 2.0_wp + euler_gamma &
-      & + 2.0_wp*log(2.0_wp))
+   !> Real-space cutoff for the short-range residual of the kernel
+   real(wp), parameter :: residual_cutoff = 40.0_wp
+   !> Binomial coefficients of the Klopman-Ohno expansion in inverse powers of r
+   real(wp), parameter :: ko_binomial(0:4) = [1.0_wp, -0.5_wp, 0.375_wp, -0.3125_wp, 0.2734375_wp]
    character(len=*), parameter :: label = "isotropic Klopman-Ohno-Mataga-Nishimoto electrostatics"
 
 contains
 
 !> Construct new effective electrostatic interaction container
-subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
+subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell, error)
    !> Instance of the electrostatic container
    type(effective_coulomb), intent(out) :: self
    !> Molecular structure data
@@ -86,9 +97,12 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
    real(wp), intent(in) :: hubbard(:, :)
    !> Number of shells for each species
    integer, intent(in), optional :: nshell(:)
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
 
    integer :: mshell
-   integer :: isp, jsp, ish, jsh, ind, iat
+   integer :: isp, jsp, ish, jsh, ind, iat, n, npow
+   real(wp) :: gam, weight(max_ewald_power)
 
    self%label = label
 
@@ -130,6 +144,40 @@ subroutine new_effective_coulomb(self, mol, gexp, hubbard, average, nshell)
          end do
       end do
    end if
+
+   ! Expansion coefficients c_n = w_n a^(n-1) of the kernel in 1/r^n, a = 1/gam,
+   ! only available for the Klopman-Ohno and the Mataga-Nishimoto kernel,
+   ! which restricts the periodic lattice sums to these two kernels
+   weight(:) = 0.0_wp
+   if (abs(gexp - 2.0_wp) < eps) then
+      npow = 2*ubound(ko_binomial, 1) + 1
+      weight(1:npow:2) = ko_binomial
+      self%kernel = kernel_ko
+   else if (abs(gexp - 1.0_wp) < eps) then
+      npow = max_ewald_power
+      weight(:npow) = [((-1.0_wp)**(n-1), n = 1, npow)]
+      self%kernel = kernel_mn
+   else
+      if (any(mol%periodic)) then
+         call fatal_error(error, "Periodic effective Coulomb kernel requires gexp = 1 or gexp = 2")
+         return
+      end if
+      npow = 0
+   end if
+
+   allocate(self%coeff(npow, size(self%hubbard, 1), size(self%hubbard, 2), mol%nid, mol%nid), &
+      & source=0.0_wp)
+   do isp = 1, mol%nid
+      do jsp = 1, mol%nid
+         do ish = 1, size(self%hubbard, 2)
+            do jsh = 1, size(self%hubbard, 1)
+               gam = self%hubbard(jsh, ish, jsp, isp)
+               if (gam <= 0.0_wp) cycle
+               self%coeff(:, jsh, ish, jsp, isp) = weight(:npow)*[(gam**(1-n), n = 1, npow)]
+            end do
+         end do
+      end do
+   end do
 
 end subroutine new_effective_coulomb
 
@@ -187,9 +235,10 @@ subroutine get_coulomb_matrix(self, mol, cache)
 
    cache%local_amat(:, :, :) = 0.0_wp
    if (any(mol%periodic)) then
-      call cache%charge_ewald%update(mol%lattice, cache%alpha, conv, abs(self%gexp-2.0_wp) < eps)
-      call get_amat_3d(mol, self%nshell, self%hubbard, self%gexp, &
-         & cache%wsc, cache%alpha, cache%charge_ewald, cache%local_amat, cache%pairs)
+      call cache%charge_ewald%update(mol%lattice, cache%alpha, conv, size(self%coeff, 1), &
+         & residual_cutoff)
+      call get_amat_3d(mol, self%nshell, self%hubbard, self%coeff, self%kernel, &
+         & cache%alpha, cache%charge_ewald, cache%local_amat, cache%pairs)
    else
       call get_amat_0d(mol, self%nshell, self%hubbard, self%gexp, cache%local_amat, cache%pairs)
    end if
@@ -244,38 +293,36 @@ end subroutine get_amat_0d
 
 
 !> Evaluate the coulomb matrix for 3D systems
-subroutine get_amat_3d(mol, nshell, hubbard, gexp, wsc, alpha, ewald, amat, pairs)
+subroutine get_amat_3d(mol, nshell, hubbard, coeff, kernel, alpha, ewald, amat, pairs)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
-   !> Cached Ewald lattice data
-   type(ewald_cache), intent(in) :: ewald
    !> Number of shells per atom
    integer, intent(in) :: nshell(:)
-   !> Hubbard parameter of the shells
+   !> Hubbard parameter for each shell pair and species
    real(wp), intent(in) :: hubbard(:, :, :, :)
-   !> Exponent of the interaction kernel
-   real(wp), intent(in) :: gexp
-   !> Wigner-Seitz cell
-   type(wignerseitz_cell), intent(in) :: wsc
+   !> Coefficients of the Ewald-summed inverse powers for each shell pair and species
+   real(wp), intent(in) :: coeff(:, :, :, :, :)
+   !> Kernel providing the short-range residual beyond the Ewald-summed inverse powers
+   integer, intent(in) :: kernel
    !> Convergence factor for Ewald sum
    real(wp), intent(in) :: alpha
+   !> Cached Ewald lattice data
+   type(ewald_cache), intent(in) :: ewald
    !> Coulomb blocks in local pair order
    real(wp), intent(inout) :: amat(:, :, :)
    !> Locally owned atom pairs in row order
    type(pair_list), intent(in) :: pairs
 
-   integer :: iat, jat, izp, jzp, img, ipair, jpair, ish, jsh
-   real(wp) :: vec(3), gam, dtmp, rtmp, stmp, aval
-   real(wp) :: weight(size(wsc%tridx, 1))
+   integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh, npow, itr
+   real(wp) :: vec(3), rij(3), r2, invr, gam, rho, aval
+   real(wp) :: sums(max_ewald_power), sr(maxval(nshell), maxval(nshell))
 
-   if (abs(gexp - 2.0_wp) < eps) then
-      call get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
-      return
-   end if
+   npow = size(coeff, 1)
 
    !$omp parallel do default(none) schedule(dynamic) shared(amat) &
-   !$omp shared(mol, nshell, hubbard, gexp, wsc, ewald, alpha, pairs) &
-   !$omp private(iat, izp, jat, jzp, ipair, jpair, ish, jsh, gam, weight, vec, dtmp, rtmp, stmp, aval)
+   !$omp shared(mol, nshell, hubbard, coeff, kernel, npow, alpha, ewald, pairs) &
+   !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, itr, gam, vec, rij) &
+   !$omp private(r2, invr, rho, aval, sums, sr)
    do iat = 1, mol%nat
       izp = mol%id(iat)
       do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
@@ -284,182 +331,93 @@ subroutine get_amat_3d(mol, nshell, hubbard, gexp, wsc, alpha, ewald, amat, pair
          jpair = pairs%find(jat, iat)
          jzp = mol%id(jat)
          vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-         call get_wignerseitz_weights(wsc, jat, iat, vec, weight)
-         call get_amat_dir_3d(vec, alpha, ewald%dtrans, dtmp)
-         call get_amat_rec_3d(vec, ewald, rtmp)
-         if (iat == jat) rtmp = rtmp - 2 * alpha / sqrtpi
-         do img = 1, wsc%nimg(jat, iat)
-            vec = mol%xyz(:, iat) - mol%xyz(:, jat) - wsc%trans(:, wsc%tridx(img, jat, iat))
-            do ish = 1, nshell(iat)
-               do jsh = 1, merge(ish, nshell(jat), iat == jat)
-                  gam = hubbard(jsh, ish, jzp, izp)
-                  call get_amat_wsc_3d(vec, gam, gexp, stmp)
-                  aval = dtmp + rtmp + stmp
-                  if (iat == jat) aval = aval + gam
-                  aval = aval * weight(img)
-                  if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + aval
-                  amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + aval
-               end do
-            end do
-         end do
-      end do
-
-   end do
-
-end subroutine get_amat_3d
-
-
-!> Evaluate the periodic Klopman-Ohno matrix with the generalized Ewald sum
-subroutine get_amat_ko_3d(mol, nshell, hubbard, alpha, ewald, amat, pairs)
-   !> Molecular structure data
-   type(structure_type), intent(in) :: mol
-   !> Cached Ewald lattice data
-   type(ewald_cache), intent(in) :: ewald
-   !> Number of shells for each atom
-   integer, intent(in) :: nshell(:)
-   !> Hubbard parameter for each shell and species
-   real(wp), intent(in) :: hubbard(:, :, :, :)
-   !> Ewald splitting parameter
-   real(wp), intent(in) :: alpha
-   !> Coulomb matrix elements
-   real(wp), intent(inout) :: amat(:, :, :)
-   !> Locally owned atom pairs in row order
-   type(pair_list), intent(in) :: pairs
-
-   integer :: iat, jat, izp, jzp, ipair, jpair, ish, jsh, itr
-   real(wp) :: vec(3), rij(3), r1, r2, g1, invr3, gam, gam2, val, s1, s3
-   real(wp) :: sr(maxval(nshell), maxval(nshell))
-
-   !$omp parallel default(none) shared(amat) &
-   !$omp shared(mol, nshell, hubbard, alpha, ewald, pairs) &
-   !$omp private(iat, izp, ipair, ish, jat, jzp, jpair, jsh, itr, gam, gam2, vec, rij) &
-   !$omp private(r1, r2, g1, invr3, val, s1, s3, sr)
-   !$omp do schedule(dynamic)
-   do iat = 1, mol%nat
-      izp = mol%id(iat)
-      do ipair = pairs%offset(iat-1)+1, pairs%offset(iat)
-         jat = pairs%neighbour(ipair)
-         if (jat > iat) cycle
-         jpair = pairs%find(jat, iat)
-         jzp = mol%id(jat)
-         vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-         ! The real-space 1/r^3 sum and the hardness-dependent residual share the short-range images
-         s3 = 0.0_wp
+         ! All shell pairs share the short-range images of the residual
          sr = 0.0_wp
          do itr = 1, size(ewald%strans, 2)
             rij = vec + ewald%strans(:, itr)
             r2 = dot_product(rij, rij)
-            r1 = sqrt(r2)
-            if (r1 < eps) cycle
-            g1 = 1.0_wp/r1
-            invr3 = g1*g1*g1
-            s3 = s3 + erfc(alpha*r1)*invr3 + 2.0_wp*alpha*exp(-alpha*alpha*r2)/(sqrtpi*r2)
+            if (r2 < eps*eps) cycle
+            invr = 1.0_wp/sqrt(r2)
             do ish = 1, nshell(iat)
                do jsh = 1, merge(ish, nshell(jat), iat == jat)
                   gam = hubbard(jsh, ish, jzp, izp)
-                  gam2 = 1.0_wp/(gam*gam)
-                  sr(jsh, ish) = sr(jsh, ish) + 1.0_wp/sqrt(r2 + gam2) - g1 + 0.5_wp*gam2*invr3
+                  select case(kernel)
+                  case(kernel_ko)
+                     call get_residual_ko(1.0_wp/gam, r2, invr, rho)
+                  case(kernel_mn)
+                     call get_residual_mn(1.0_wp/gam, r2, invr, rho)
+                  case default
+                     rho = 0.0_wp
+                  end select
+                  sr(jsh, ish) = sr(jsh, ish) + rho
                end do
             end do
          end do
-         call get_amat_ko_ewald_3d(vec, alpha, ewald, iat == jat, s1, s3)
+         call get_ewald_sums(vec, alpha, ewald, iat == jat, npow, sums)
          do ish = 1, nshell(iat)
             do jsh = 1, merge(ish, nshell(jat), iat == jat)
                gam = hubbard(jsh, ish, jzp, izp)
-               val = s1 + sr(jsh, ish) - 0.5_wp*s3/(gam*gam)
-               if (iat == jat) val = val + gam
-               if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + val
-               amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + val
+               aval = dot_product(coeff(:, jsh, ish, jzp, izp), sums(:npow)) &
+                  & + sr(jsh, ish)
+               if (iat == jat) aval = aval + gam
+               if (iat /= jat .or. ish /= jsh) amat(jsh, ish, jpair) = amat(jsh, ish, jpair) + aval
+               amat(ish, jsh, ipair) = amat(ish, jsh, ipair) + aval
             end do
          end do
       end do
-
    end do
-   !$omp end do
-   !$omp end parallel
-end subroutine get_amat_ko_3d
+end subroutine get_amat_3d
 
 
-!> Shell-independent generalized Ewald sums for one atom pair
-subroutine get_amat_ko_ewald_3d(rij, alpha, ewald, onsite, s1, s3)
-   !> Displacement between the atom pair
-   real(wp), intent(in) :: rij(3)
-   !> Ewald splitting parameter
-   real(wp), intent(in) :: alpha
-   !> Cached Ewald lattice data
-   type(ewald_cache), intent(in) :: ewald
-   !> Whether both indices belong to the same atom
-   logical, intent(in) :: onsite
-   !> Generalized Ewald sum for 1/r
-   real(wp), intent(out) :: s1
-   !> Generalized Ewald sum for 1/r^3, holding the real-space part on entry
-   real(wp), intent(inout) :: s3
+!> Klopman-Ohno residual (r^2 + a^2)^(-1/2) - sum_k b_k a^(2k) / r^(2k+1) of one image
+pure subroutine get_residual_ko(a, r2, invr, rho, drho)
+   !> Inverse averaged Hubbard parameter
+   real(wp), intent(in) :: a
+   !> Squared distance of the image
+   real(wp), intent(in) :: r2
+   !> Inverse distance of the image
+   real(wp), intent(in) :: invr
+   !> Residual
+   real(wp), intent(out) :: rho
+   !> Radial derivative of the residual divided by the distance
+   real(wp), intent(out), optional :: drho
 
-   integer :: itr
-   real(wp) :: k, tmp, phase
+   integer :: k
+   real(wp) :: t, ra, p, dp
 
-   call get_amat_dir_3d(rij, alpha, ewald%dtrans, s1)
-   if (onsite) s1 = s1 - 2.0_wp*alpha/sqrtpi
-
-   tmp = 0.0_wp
-   do itr = 1, size(ewald%weight)
-      phase = cos(dot_product(rij, ewald%vec(:, itr)))
-      tmp = tmp + ewald%weight(itr)*phase
-      s3 = s3 + ewald%weight3(itr)*phase
+   t = a*a*invr*invr
+   ra = 1.0_wp/sqrt(r2 + a*a)
+   p = ko_binomial(ubound(ko_binomial, 1))
+   dp = (2*ubound(ko_binomial, 1)+1)*p
+   do k = ubound(ko_binomial, 1)-1, 0, -1
+      p = ko_binomial(k) + t*p
+      dp = (2*k+1)*ko_binomial(k) + t*dp
    end do
-   s1 = s1 + tmp - pi/(ewald%vol*alpha**2)
-   k = alpha/sqrtpi
-   s3 = s3 + 4.0_wp*pi/ewald%vol*(log(k) + s3_constant)
-   if (onsite) s3 = s3 - 4.0_wp*pi/3.0_wp*k**3
-end subroutine get_amat_ko_ewald_3d
+   rho = ra - invr*p
+   if (present(drho)) drho = -ra**3 + invr**3*dp
+end subroutine get_residual_ko
 
 
-!> Calculate direct space Ewald contribution for a pair under 3D periodic boundary conditions
-subroutine get_amat_dir_3d(rij, alp, trans, amat)
-   !> Distance between pair
-   real(wp), intent(in) :: rij(3)
-   !> Convergence factor
-   real(wp), intent(in) :: alp
-   !> Translation vectors to consider
-   real(wp), intent(in) :: trans(:, :)
-   !> Interaction matrix element
-   real(wp), intent(out) :: amat
+!> Mataga-Nishimoto residual (a/r)^n / (r + a) beyond the n Ewald-summed inverse powers
+!> of one image
+pure subroutine get_residual_mn(a, r2, invr, rho, drho)
+   !> Inverse averaged Hubbard parameter
+   real(wp), intent(in) :: a
+   !> Squared distance of the image
+   real(wp), intent(in) :: r2
+   !> Inverse distance of the image
+   real(wp), intent(in) :: invr
+   !> Residual
+   real(wp), intent(out) :: rho
+   !> Radial derivative of the residual divided by the distance
+   real(wp), intent(out), optional :: drho
 
-   integer :: itr
-   real(wp) :: vec(3), r1
+   real(wp) :: ra
 
-   amat = 0.0_wp
-
-   do itr = 1, size(trans, 2)
-      vec(:) = rij + trans(:, itr)
-      r1 = norm2(vec)
-      if (r1 < eps) cycle
-      amat = amat + erfc(alp*r1)/r1
-   end do
-
-end subroutine get_amat_dir_3d
-
-
-!> Calculate Wigner-Seitz averaged short range correction for a pair
-subroutine get_amat_wsc_3d(rij, gam, gexp, amat)
-   !> Distance between pair
-   real(wp), intent(in) :: rij(3)
-   !> Hubbard parameter
-   real(wp), intent(in) :: gam
-   !> Exponent for interaction kernel
-   real(wp), intent(in) :: gexp
-   !> Interaction matrix element
-   real(wp), intent(out) :: amat
-
-   real(wp) :: r1
-
-   amat = 0.0_wp
-
-   r1 = norm2(rij)
-   if (r1 < eps) return
-   amat = 1.0_wp/(r1**gexp + gam**(-gexp))**(1.0_wp/gexp) - 1.0_wp/r1
-
-end subroutine get_amat_wsc_3d
+   ra = 1.0_wp/(r2*invr + a)
+   rho = (a*invr)**max_ewald_power*ra
+   if (present(drho)) drho = -rho*(max_ewald_power*invr + ra)*invr
+end subroutine get_residual_mn
 
 
 !> Evaluate the Coulomb matrix derivatives of one atom pair. For iat == jat only the
@@ -481,13 +439,8 @@ subroutine get_pair_derivs(self, mol, cache, iat, jat, dG, dS)
    real(wp), intent(out) :: dS(:, :, :, :)
 
    if (any(mol%periodic)) then
-      if (abs(self%gexp-2.0_wp) < eps) then
-         call get_damat_pair_ko_3d(mol, self%nshell, self%hubbard, cache%alpha, &
-            & cache%charge_ewald, iat, jat, dG, dS)
-      else
-         call get_damat_pair_3d(mol, self%nshell, self%hubbard, self%gexp, cache%wsc, &
-            & cache%alpha, cache%charge_ewald, iat, jat, dG, dS)
-      end if
+      call get_damat_pair_3d(mol, self%nshell, self%hubbard, self%coeff, self%kernel, &
+         & cache%alpha, cache%charge_ewald, iat, jat, dG, dS)
    else
       call get_damat_pair_0d(mol, self%nshell, self%hubbard, self%gexp, iat, jat, dG, dS)
    end if
@@ -543,19 +496,21 @@ subroutine get_damat_pair_0d(mol, nshell, hubbard, gexp, iat, jat, dG, dS)
 end subroutine get_damat_pair_0d
 
 
-!> Coulomb matrix derivatives of one atom pair in a 3D system using Wigner-Seitz images
-subroutine get_damat_pair_3d(mol, nshell, hubbard, gexp, wsc, alpha, ewald, iat, jat, dG, dS)
+!> Coulomb matrix derivatives of one atom pair in a 3D system from the generalized
+!> Ewald sums of the inverse powers and the real-space sum of the residual
+subroutine get_damat_pair_3d(mol, nshell, hubbard, coeff, kernel, alpha, ewald, &
+      & iat, jat, dG, dS)
    !> Molecular structure data
    type(structure_type), intent(in) :: mol
    !> Number of shells for each atom
    integer, intent(in) :: nshell(:)
    !> Hubbard parameter for each shell and species
    real(wp), intent(in) :: hubbard(:, :, :, :)
-   !> Exponent of Coulomb kernel
-   real(wp), intent(in) :: gexp
-   !> Wigner-Seitz cell
-   type(wignerseitz_cell), intent(in) :: wsc
-   !> Convergence factor for Ewald sum
+   !> Coefficients of the Ewald-summed inverse powers for each shell pair and species
+   real(wp), intent(in) :: coeff(:, :, :, :, :)
+   !> Kernel providing the short-range residual beyond the Ewald-summed inverse powers
+   integer, intent(in) :: kernel
+   !> Ewald splitting parameter
    real(wp), intent(in) :: alpha
    !> Cached Ewald lattice data
    type(ewald_cache), intent(in) :: ewald
@@ -568,220 +523,51 @@ subroutine get_damat_pair_3d(mol, nshell, hubbard, gexp, wsc, alpha, ewald, iat,
    !> Strain derivatives
    real(wp), intent(out) :: dS(:, :, :, :)
 
-   integer :: izp, jzp, ish, jsh, img
-   logical :: need_weight_energy
-   real(wp) :: vec(3), gam, stmp
-   real(wp) :: dGd(3), dSd(3, 3), dGr(3), dSr(3, 3), dGsr(3), dSsr(3, 3)
-   real(wp) :: weight(size(wsc%tridx, 1))
-   real(wp) :: dwdr(3, size(wsc%tridx, 1)), dwdL(3, 3, size(wsc%tridx, 1))
+   integer :: izp, jzp, ish, jsh, n, itr, npow
+   real(wp) :: vec(3), rij(3), vv(3, 3), r2, invr, gam, rho, drho
+   real(wp) :: dgn(3, max_ewald_power), dsn(3, 3, max_ewald_power)
 
    izp = mol%id(iat)
    jzp = mol%id(jat)
    vec = mol%xyz(:, iat) - mol%xyz(:, jat)
-   call get_wignerseitz_weights(wsc, jat, iat, vec, weight, dwdr, dwdL)
-   need_weight_energy = any(dwdr(:, :wsc%nimg(jat, iat)) /= 0.0_wp) &
-      & .or. any(dwdL(:, :, :wsc%nimg(jat, iat)) /= 0.0_wp)
-   call get_damat_dir_3d(vec, alpha, ewald%dtrans, dGd, dSd)
-   call get_damat_rec_3d(vec, ewald, dGr, dSr)
+   npow = size(coeff, 1)
    dG = 0.0_wp
    dS = 0.0_wp
-   do img = 1, wsc%nimg(jat, iat)
-      vec = mol%xyz(:, iat) - mol%xyz(:, jat) - wsc%trans(:, wsc%tridx(img, jat, iat))
+   ! All shell pairs share the short-range images of the residual
+   do itr = 1, size(ewald%strans, 2)
+      rij = vec + ewald%strans(:, itr)
+      r2 = dot_product(rij, rij)
+      if (r2 < eps*eps) cycle
+      invr = 1.0_wp/sqrt(r2)
+      vv = outerprod(rij, rij)
       do ish = 1, nshell(iat)
          do jsh = 1, merge(ish, nshell(jat), iat == jat)
             gam = hubbard(jsh, ish, jzp, izp)
-            stmp = 0.0_wp
-            if (need_weight_energy) call get_amat_wsc_3d(vec, gam, gexp, stmp)
-            call get_damat_wsc_3d(vec, gam, gexp, dGsr, dSsr)
-            dG(:, jsh, ish) = dG(:, jsh, ish) + (dGd + dGr + dGsr)*weight(img) &
-               & + stmp*dwdr(:, img)
-            dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + (dSd + dSr + dSsr)*weight(img) &
-               & + stmp*dwdL(:, :, img)
+            select case(kernel)
+            case(kernel_ko)
+               call get_residual_ko(1.0_wp/gam, r2, invr, rho, drho)
+            case(kernel_mn)
+               call get_residual_mn(1.0_wp/gam, r2, invr, rho, drho)
+            case default
+               rho = 0.0_wp
+               drho = 0.0_wp
+            end select
+            dG(:, jsh, ish) = dG(:, jsh, ish) + drho*rij
+            dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + drho*vv
+         end do
+      end do
+   end do
+
+   call get_ewald_sum_derivs(vec, alpha, ewald, npow, dgn, dsn)
+   do ish = 1, nshell(iat)
+      do jsh = 1, merge(ish, nshell(jat), iat == jat)
+         do n = 1, npow
+            dG(:, jsh, ish) = dG(:, jsh, ish) + coeff(n, jsh, ish, jzp, izp)*dgn(:, n)
+            dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + coeff(n, jsh, ish, jzp, izp)*dsn(:, :, n)
          end do
       end do
    end do
 end subroutine get_damat_pair_3d
-
-
-!> Coulomb matrix derivatives of one atom pair with the generalized Klopman-Ohno Ewald sum
-subroutine get_damat_pair_ko_3d(mol, nshell, hubbard, alpha, ewald, iat, jat, dG, dS)
-   !> Molecular structure data
-   type(structure_type), intent(in) :: mol
-   !> Number of shells for each atom
-   integer, intent(in) :: nshell(:)
-   !> Hubbard parameter for each shell and species
-   real(wp), intent(in) :: hubbard(:, :, :, :)
-   !> Ewald splitting parameter
-   real(wp), intent(in) :: alpha
-   !> Cached Ewald lattice data
-   type(ewald_cache), intent(in) :: ewald
-   !> First atom
-   integer, intent(in) :: iat
-   !> Second atom
-   integer, intent(in) :: jat
-   !> Derivatives with respect to the position of the first atom
-   real(wp), intent(out) :: dG(:, :, :)
-   !> Strain derivatives
-   real(wp), intent(out) :: dS(:, :, :, :)
-
-   integer :: izp, jzp, ish, jsh, itr
-   real(wp) :: rij(3), vec(3), vv(3, 3), r1, r2, g1, invr3, invr5, gam, gam2, tmp, dtmp
-   real(wp) :: dG1(3), dS1(3, 3), dG3(3), dS3(3, 3), dGk1(3), dSk1(3, 3), dGk3(3), dSk3(3, 3)
-
-   izp = mol%id(iat)
-   jzp = mol%id(jat)
-   rij = mol%xyz(:, iat) - mol%xyz(:, jat)
-   dG3 = 0.0_wp
-   dS3 = 0.0_wp
-   dG = 0.0_wp
-   dS = 0.0_wp
-   ! The real-space 1/r^3 sum and the hardness-dependent residual share the short-range images
-   do itr = 1, size(ewald%strans, 2)
-      vec = rij + ewald%strans(:, itr)
-      r2 = dot_product(vec, vec)
-      r1 = sqrt(r2)
-      if (r1 < eps) cycle
-      g1 = 1.0_wp/r1
-      invr3 = g1*g1*g1
-      invr5 = invr3*g1*g1
-      vv = outerprod(vec, vec)
-      dtmp = -3.0_wp*erfc(alpha*r1)/(r2*r2*r1) &
-         & - 6.0_wp*alpha*exp(-alpha*alpha*r2)/(sqrtpi*r2*r2) &
-         & - 4.0_wp*alpha**3*exp(-alpha*alpha*r2)/(sqrtpi*r2)
-      dG3 = dG3 + dtmp*vec
-      dS3 = dS3 + dtmp*vv
-      do ish = 1, nshell(iat)
-         do jsh = 1, merge(ish, nshell(jat), iat == jat)
-            gam = hubbard(jsh, ish, jzp, izp)
-            gam2 = 1.0_wp/(gam*gam)
-            tmp = 1.0_wp/(r2 + gam2)
-            dtmp = -tmp*sqrt(tmp) + invr3 - 1.5_wp*gam2*invr5
-            dG(:, jsh, ish) = dG(:, jsh, ish) + dtmp*vec
-            dS(:, :, jsh, ish) = dS(:, :, jsh, ish) + dtmp*vv
-         end do
-      end do
-   end do
-
-   call get_damat_dir_3d(rij, alpha, ewald%dtrans, dG1, dS1)
-   call get_damat_ko_rec_3d(rij, alpha, ewald, dGk1, dSk1, dGk3, dSk3)
-   dG1 = dG1 + dGk1
-   dS1 = dS1 + dSk1
-   dG3 = dG3 + dGk3
-   dS3 = dS3 + dSk3
-   do ish = 1, nshell(iat)
-      do jsh = 1, merge(ish, nshell(jat), iat == jat)
-         gam = hubbard(jsh, ish, jzp, izp)
-         dG(:, jsh, ish) = dG1 + dG(:, jsh, ish) - 0.5_wp*dG3/(gam*gam)
-         dS(:, :, jsh, ish) = dS1 + dS(:, :, jsh, ish) - 0.5_wp*dS3/(gam*gam)
-      end do
-   end do
-end subroutine get_damat_pair_ko_3d
-
-
-!> Reciprocal-space derivatives of the generalized Ewald sums for 1/r and 1/r^3
-subroutine get_damat_ko_rec_3d(rij, alpha, ewald, dg1, ds1, dg3, ds3)
-   !> Displacement between the atom pair
-   real(wp), intent(in) :: rij(3)
-   !> Ewald splitting parameter
-   real(wp), intent(in) :: alpha
-   !> Cached Ewald lattice data
-   type(ewald_cache), intent(in) :: ewald
-   !> Cartesian derivatives of the 1/r sum
-   real(wp), intent(out) :: dg1(3)
-   !> Strain derivatives of the 1/r sum
-   real(wp), intent(out) :: ds1(3, 3)
-   !> Cartesian derivatives of the 1/r^3 sum
-   real(wp), intent(out) :: dg3(3)
-   !> Strain derivatives of the 1/r^3 sum
-   real(wp), intent(out) :: ds3(3, 3)
-
-   integer :: itr
-   real(wp) :: vec(3), phase, sink, cosk, k0
-   real(wp), parameter :: unity(3, 3) = reshape(&
-      & [1, 0, 0, 0, 1, 0, 0, 0, 1], shape(unity))
-
-   dg1 = 0.0_wp
-   ds1 = 0.0_wp
-   dg3 = 0.0_wp
-   ds3 = 0.0_wp
-   do itr = 1, size(ewald%weight)
-      vec = ewald%vec(:, itr)
-      phase = dot_product(rij, vec)
-      sink = sin(phase)
-      cosk = cos(phase)
-      dg1 = dg1 - ewald%weight(itr)*sink*vec
-      ds1 = ds1 + cosk*ewald%strain(:, :, itr)
-      dg3 = dg3 - ewald%weight3(itr)*sink*vec
-      ds3 = ds3 + cosk*ewald%strain3(:, :, itr)
-   end do
-   ds1 = ds1 + pi/(ewald%vol*alpha**2)*unity
-   k0 = 4.0_wp*pi/ewald%vol*(log(alpha/sqrtpi) + s3_constant)
-   ds3 = ds3 - k0*unity
-end subroutine get_damat_ko_rec_3d
-
-
-!> Calculate direct space Ewald contribution for a pair under 3D periodic boundary conditions
-subroutine get_damat_dir_3d(rij, alp, trans, dg, ds)
-   !> Distance between pair
-   real(wp), intent(in) :: rij(3)
-   !> Convergence factor
-   real(wp), intent(in) :: alp
-   !> Translation vectors to consider
-   real(wp), intent(in) :: trans(:, :)
-   !> Derivative with respect to cartesian displacements
-   real(wp), intent(out) :: dg(3)
-   !> Derivative with respect to strain deformations
-   real(wp), intent(out) :: ds(3, 3)
-
-   integer :: itr
-   real(wp) :: vec(3), r1, r2, dtmp, alp2
-
-   dg(:) = 0.0_wp
-   ds(:, :) = 0.0_wp
-
-   alp2 = alp*alp
-
-   do itr = 1, size(trans, 2)
-      vec(:) = rij + trans(:, itr)
-      r1 = norm2(vec)
-      if (r1 < eps) cycle
-      r2 = r1*r1
-      dtmp = -erfc(alp*r1)/(r2*r1) - 2*alp*exp(-r2*alp2)/(sqrtpi*r2)
-      dg(:) = dg + dtmp * vec
-      ds = ds + dtmp*outerprod(vec, vec)
-   end do
-
-end subroutine get_damat_dir_3d
-
-
-!> Calculate Wigner-Seitz averaged short range correction for a pair
-subroutine get_damat_wsc_3d(rij, gam, gexp, dg, ds)
-   !> Distance between pair
-   real(wp), intent(in) :: rij(3)
-   !> Hubbard parameter
-   real(wp), intent(in) :: gam
-   !> Exponent for interaction kernel
-   real(wp), intent(in) :: gexp
-   !> Derivative with respect to cartesian displacements
-   real(wp), intent(out) :: dg(3)
-   !> Derivative with respect to strain deformations
-   real(wp), intent(out) :: ds(3, 3)
-
-   real(wp) :: r1, r2, dtmp
-
-   dg(:) = 0.0_wp
-   ds(:, :) = 0.0_wp
-
-   r1 = norm2(rij)
-   if (r1 < eps) return
-   r2 = r1*r1
-   dtmp = 1.0_wp / (r1**gexp + gam**(-gexp))
-   dtmp = -r1**(gexp-2.0_wp) * dtmp * dtmp**(1.0_wp/gexp) &
-      & + 1.0_wp/(r2*r1)
-   dg(:) = dtmp * rij
-   ds = dtmp*outerprod(rij, rij)
-
-end subroutine get_damat_wsc_3d
 
 
 end module tblite_coulomb_charge_effective

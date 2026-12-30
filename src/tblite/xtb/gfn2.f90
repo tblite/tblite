@@ -697,7 +697,8 @@ subroutine add_coulomb(calc, mol, error)
    allocate(es2)
    call get_shell_hardness(mol, calc%bas, hardness)
    call new_effective_coulomb(es2, mol, gexp, hardness, arithmetic_average, &
-      & calc%bas%nsh_id)
+      & calc%bas%nsh_id, error)
+   if (allocated(error)) return
    call move_alloc(es2, calc%coulomb%es2)
 
    allocate(calc%coulomb%es3)

@@ -23,7 +23,6 @@ module tblite_coulomb_cache
    use mctc_io, only : structure_type
    use tblite_coulomb_ewald, only : get_alpha, ewald_cache
    use tblite_partition, only : pair_list
-   use tblite_wignerseitz, only : wignerseitz_cell, new_wignerseitz_cell
    implicit none
    private
 
@@ -45,7 +44,6 @@ module tblite_coulomb_cache
       logical, private :: periodic(3)
       real(wp) :: alpha
       real(wp) :: alpha_multipole
-      type(wignerseitz_cell) :: wsc
       !> Contiguous local blocks, packed once per geometry for SCF contractions
       real(wp), allocatable :: local_amat(:, :, :)
       !> Charge-dipole blocks (3, 2, npair); multipole on row atom (1) or neighbour (2)
@@ -86,7 +84,6 @@ subroutine update(self, mol)
                & .and. all(self%periodic .eqv. mol%periodic)) return
          end if
       end if
-      call new_wignerseitz_cell(self%wsc, mol)
       call get_alpha(mol%lattice, self%alpha, .false.)
       call get_alpha(mol%lattice, self%alpha_multipole, .true.)
       self%xyz = mol%xyz

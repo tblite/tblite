@@ -66,6 +66,5 @@ srcs += files(
   'toml.f90',
   'version.f90',
   'wavefunction.f90',
-  'wignerseitz.f90',
   'xtb.f90',
 )
